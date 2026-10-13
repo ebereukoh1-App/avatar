@@ -243,7 +243,7 @@ test("production, remote hosts, and cross-site requests fail closed", () => {
         new Request("http://localhost:3000/api/workspace"),
         "production",
       ),
-    /authentication/,
+    /disabled in production/,
   );
   assert.throws(() =>
     requireLocalWorkspace(

@@ -3,31 +3,44 @@ import {
   getAvatarModelStatus,
   streamAvatarReply,
 } from "@/lib/ai/avatar-model-gateway";
-import {
-  json,
-  localRoute,
-  readJson,
-  requireLocalWorkspace,
-} from "@/lib/workspace/http";
+import { json, readJson } from "@/lib/workspace/http";
 import { boundedHistory, retrieveNotes } from "@/lib/workspace/retrieval";
-import { workspaceStore } from "@/lib/workspace/server";
+import { protectedRoute, requireCompany } from "@/lib/tenancy/server";
 import type { ChatEvent } from "@/lib/workspace/types";
-import { parseChat, WorkspaceError } from "@/lib/workspace/validation";
+import { object, parseChat, WorkspaceError } from "@/lib/workspace/validation";
+import { gmailClient } from "@/lib/connectors/server";
+import { gmailTools } from "@/lib/connectors/gmail-tools";
 
 export function GET(request: Request) {
-  return localRoute(request, getAvatarModelStatus);
+  return protectedRoute(request, getAvatarModelStatus);
 }
 
 export async function POST(request: Request) {
   try {
-    requireLocalWorkspace(request);
-    const { message, conversationId } = parseChat(await readJson(request));
+    const { store, registry, companyId, viewer } =
+      await requireCompany(request);
+    const fields = object(await readJson(request));
+    const { message, conversationId } = parseChat(fields);
+    if (fields.useGmail !== undefined && typeof fields.useGmail !== "boolean")
+      throw new WorkspaceError("Choose whether Gmail is enabled.");
+    if (fields.useGmail && !registry.connection(companyId, viewer.id))
+      throw new WorkspaceError(
+        "Connect your Gmail account in My Gmail first, or switch off Use my Gmail.",
+        409,
+      );
+    const tools = fields.useGmail
+      ? gmailTools(
+          gmailClient(companyId, viewer.id),
+          registry,
+          companyId,
+          viewer.id,
+        )
+      : undefined;
     if (!getAvatarModelStatus().configured)
       return json(
         { error: "Avatar's personal OpenAI connection is not configured." },
         503,
       );
-    const store = workspaceStore();
     const turn = store.beginTurn(message, conversationId);
     const snapshot = store.snapshot();
     const history = boundedHistory(turn.messages);
@@ -74,6 +87,7 @@ export async function POST(request: Request) {
           for await (const event of streamAvatarReply(history, signal, {
             profile: snapshot.profile,
             notes,
+            tools,
           })) {
             if (event.type === "text-delta") {
               content += event.delta;

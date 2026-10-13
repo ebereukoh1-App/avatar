@@ -1,11 +1,10 @@
-import { localRoute } from "@/lib/workspace/http";
-import { workspaceStore } from "@/lib/workspace/server";
+import { protectedRoute } from "@/lib/tenancy/server";
 
 export function GET(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
-  return localRoute(request, async () =>
-    workspaceStore().conversation((await context.params).id),
+  return protectedRoute(request, async ({ store }) =>
+    store.conversation((await context.params).id),
   );
 }

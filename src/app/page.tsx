@@ -9,16 +9,23 @@ import {
 } from "react";
 import { CompanyForm } from "@/components/company-form";
 import { MemoryPanel } from "@/components/memory-panel";
-import { requestJson, responseError } from "@/lib/workspace/client";
+import { AccountGate, SignOut, goToCompanies } from "@/components/account-gate";
+import { GmailPanel } from "@/components/gmail-panel";
+import { TeamPanel } from "@/components/team-panel";
+import type { CompanyWorkspace, Membership, Viewer } from "@/lib/tenancy/types";
+import {
+  requestJson,
+  responseError,
+  workspaceHeaders,
+} from "@/lib/workspace/client";
 import type {
   ChatEvent,
   CompanyProfile,
   Conversation,
   SavedMessage,
-  WorkspaceSnapshot,
 } from "@/lib/workspace/types";
 
-type View = "chat" | "memory" | "company";
+type View = "chat" | "memory" | "company" | "gmail" | "approvals" | "team";
 type DisplayMessage = SavedMessage & { pending?: boolean };
 
 function selectConversationUrl(id: string | null) {
@@ -29,8 +36,25 @@ function selectConversationUrl(id: string | null) {
 }
 
 export default function HomePage() {
-  const [workspace, setWorkspace] = useState<WorkspaceSnapshot | null>(null);
+  return (
+    <AccountGate>
+      {(viewer, company) => (
+        <AvatarWorkspace viewer={viewer} company={company} />
+      )}
+    </AccountGate>
+  );
+}
+
+function AvatarWorkspace({
+  viewer,
+  company,
+}: {
+  viewer: Viewer;
+  company: Membership;
+}) {
+  const [workspace, setWorkspace] = useState<CompanyWorkspace | null>(null);
   const [view, setView] = useState<View>("chat");
+  const [useGmail, setUseGmail] = useState(false);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [messages, setMessages] = useState<DisplayMessage[]>([]);
   const [input, setInput] = useState("");
@@ -47,9 +71,11 @@ export default function HomePage() {
     let active = true;
     async function load() {
       try {
-        const data = await requestJson<WorkspaceSnapshot>("/api/workspace");
+        const data = await requestJson<CompanyWorkspace>("/api/workspace");
         if (!active) return;
         setWorkspace(data);
+        if (new URL(window.location.href).searchParams.get("view") === "gmail")
+          setView("gmail");
         const id = new URL(window.location.href).searchParams.get("chat");
         if (
           id &&
@@ -85,7 +111,7 @@ export default function HomePage() {
   }, [messages]);
 
   async function refresh() {
-    setWorkspace(await requestJson<WorkspaceSnapshot>("/api/workspace"));
+    setWorkspace(await requestJson<CompanyWorkspace>("/api/workspace"));
   }
 
   async function openConversation(id: string) {
@@ -117,13 +143,14 @@ export default function HomePage() {
     setConversationId(null);
     setInput("");
     setError("");
+    setUseGmail(false);
     setView("chat");
     setHistoryOpen(false);
     selectConversationUrl(null);
   }
 
   async function saveCompany(profile: CompanyProfile) {
-    const data = await requestJson<WorkspaceSnapshot>(
+    const data = await requestJson<CompanyWorkspace>(
       "/api/workspace",
       "PUT",
       profile,
@@ -146,8 +173,8 @@ export default function HomePage() {
     try {
       const response = await fetch("/api/chat", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ conversationId, message: content }),
+        headers: workspaceHeaders(),
+        body: JSON.stringify({ conversationId, message: content, useGmail }),
         signal: abort.current.signal,
       });
       if (!response.ok) throw new Error(await responseError(response));
@@ -254,7 +281,14 @@ export default function HomePage() {
   const navigation: { id: View; label: string; symbol: string }[] = [
     { id: "chat", label: "Chat", symbol: "⌂" },
     { id: "memory", label: "Company memory", symbol: "◇" },
-    { id: "company", label: "Company details", symbol: "◎" },
+    { id: "gmail", label: "My Gmail", symbol: "✉" },
+    { id: "approvals", label: "My approvals", symbol: "✓" },
+    ...(company.role === "owner"
+      ? [
+          { id: "team" as const, label: "Team", symbol: "♧" },
+          { id: "company" as const, label: "Company details", symbol: "◎" },
+        ]
+      : []),
   ];
   const history = (
     <div className="space-y-1">
@@ -315,7 +349,7 @@ export default function HomePage() {
             ))}
           </nav>
           <div className="mt-6 flex items-center justify-between px-3">
-            <p className="eyebrow">Conversations</p>
+            <p className="eyebrow">Your private chats</p>
             <span className="text-xs text-black/50">
               {workspace?.conversations.length ?? 0}
             </span>
@@ -326,8 +360,8 @@ export default function HomePage() {
               Local prototype · Internal only
             </p>
             <p className="mt-1 text-[11px] leading-5 text-black/60">
-              Saved on this Mac. Employee sign-in, connectors, actions, and
-              customer channels are next.
+              Company memory is shared. Your chats, mailbox, and approvals are
+              private to you in this company.
             </p>
           </div>
         </aside>
@@ -338,13 +372,17 @@ export default function HomePage() {
                 {workspace?.profile?.name ?? "Avatar workspace"}
               </p>
               <p className="text-[11px] text-black/55">
-                Internal · Local development
+                {viewer.name} · {company.role} · Local development
               </p>
             </div>
             <div className="flex shrink-0 items-center gap-3">
               <span className="hidden rounded-full border border-black/10 px-3 py-1.5 text-xs text-black/60 sm:block">
-                {workspace?.notes.length ?? 0} memory notes · 0 tools connected
+                {workspace?.notes.length ?? 0} shared memory notes
               </span>
+              <button onClick={goToCompanies} className="text-xs underline">
+                Companies
+              </button>
+              <SignOut />
               <button
                 type="button"
                 className="secondary-button lg:hidden"
@@ -415,6 +453,14 @@ export default function HomePage() {
             <div className="p-8 text-sm text-black/60">
               Your workspace is unavailable. Check that Avatar is running
               locally.
+            </div>
+          ) : view === "gmail" || view === "approvals" ? (
+            <div className="min-h-0 flex-1 overflow-y-auto px-5 md:px-10">
+              <GmailPanel key={view} approvals={view === "approvals"} />
+            </div>
+          ) : view === "team" ? (
+            <div className="min-h-0 flex-1 overflow-y-auto px-5 md:px-10">
+              <TeamPanel />
             </div>
           ) : !workspace.profile || view === "company" ? (
             <div className="min-h-0 flex-1 overflow-y-auto px-5 md:px-10">
@@ -576,6 +622,15 @@ export default function HomePage() {
                       placeholder="Ask Avatar about your company…"
                     />
                     <div className="flex items-center justify-between border-t border-black/6 pt-3">
+                      <label className="flex items-center gap-2 text-xs text-black/60">
+                        <input
+                          type="checkbox"
+                          checked={useGmail}
+                          onChange={(e) => setUseGmail(e.target.checked)}
+                          disabled={busy}
+                        />
+                        Use my Gmail
+                      </label>
                       <button
                         type="button"
                         className="rounded-lg px-2 py-1.5 text-xs text-black/60 hover:bg-black/5"
@@ -605,8 +660,10 @@ export default function HomePage() {
                     </div>
                   </form>
                   <p className="mt-3 text-center text-[11px] leading-4 text-black/50">
-                    Chats are saved on this Mac. No tools or actions connected
-                    yet. Verify important answers.
+                    {useGmail
+                      ? "Gmail search results and email content may be sent to OpenAI and saved in your private chat. Sending always requires approval in My approvals."
+                      : "Private chat · Shared company memory · Gmail access is off for this message. Earlier email content in this conversation may still be in context."}{" "}
+                    Verify important answers.
                   </p>
                 </div>
               </div>

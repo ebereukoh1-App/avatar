@@ -8,9 +8,10 @@ customer-facing conversations safely separated.
 Avatar is an independent personal project, not a Noodle Seed project. Use the
 founder's personal Chrome profile for its OpenAI setup, never the work profile.
 
-This repository contains the application foundation, live AI chat, company setup,
-saved conversations, and a local company-memory library. It does not yet contain
-employee authentication, multi-company isolation, connectors, or agent actions.
+This repository contains live AI chat, employee sign-in, company membership,
+shared company memory, private saved conversations, and a Gmail connector with
+human-approved sending. Gmail requires developer OAuth configuration and each
+mailbox owner's consent. This remains a local prototype, not a public deployment.
 
 ## Foundation
 
@@ -29,6 +30,10 @@ employee authentication, multi-company isolation, connectors, or agent actions.
 - Bounded keyword retrieval with source titles displayed alongside replies
 - Production and cross-origin safety gates on all workspace APIs
 - Automated persistence, validation, retrieval, and safety tests
+- Better Auth email/password sign-in with hashed passwords and revocable sessions
+- Owner/employee roles, single-use invitations, and per-company storage isolation
+- Private Gmail OAuth connections, encrypted tokens, and bounded read/search tools
+- Immutable email proposals, explicit approvals, and durable execution records
 
 ## Start locally
 
@@ -96,17 +101,19 @@ Keep actual account IDs and keys in the ignored `.env.local`, not in this README
 The `/api/chat` status endpoint reports configuration presence only; it does not
 verify the account's identity, available credits, or a successful live connection.
 
-All workspace and chat routes are blocked in production until authentication is
-implemented. The old `AVATAR_ENABLE_UNAUTHENTICATED_CHAT` flag is no longer read;
+All business and authentication routes remain blocked in production pending
+hosted infrastructure, verified email, recovery, and security review. The old
+`AVATAR_ENABLE_UNAUTHENTICATED_CHAT` flag is no longer read;
 it cannot bypass this block. `npm run dev` binds to the loopback interface only.
 Do not expose the development server through a tunnel, LAN, or reverse proxy.
 
 Avatar uses GPT-6 Luna through the Responses API with streaming enabled,
 `store: false`, low reasoning effort, low verbosity, and a 1,200-token maximum
-response. The chat endpoint limits conversation size and logs token counts—but
+output per model call. Gmail-enabled replies can use up to four model calls
+(up to five tool invocations; the last call must answer without tools). The chat endpoint limits conversation size and logs aggregate token counts for successful replies—but
 never message contents or the API key—to support cost monitoring. There are no
 automatic provider retries. Requests have a 55-second overall deadline, at most
-two concurrent replies, and six questions per minute in this local workspace.
+two concurrent replies, and six questions per minute per employee/company.
 These limits reduce usage; they are not a monetary spending cap. The model
 gateway lives separately from the route so another provider can be added later
 without rewriting the chat interface.
@@ -119,19 +126,29 @@ src/app/
   api/workspace/    Company setup and workspace snapshot
   api/memory/       Validated memory create/edit/delete
   api/conversations/  Read saved conversation messages
+  api/auth/         Better Auth handlers
+  api/session/      Current employee and company memberships
+  api/companies/    Create company
+  api/members/      Owner invitations and member removal
+  api/invitations/  Accept email-bound invitation code
+  api/connectors/gmail/ OAuth, private inbox, and disconnect
+  api/actions/      Private proposal list and approval/rejection
   globals.css  Global design tokens and base styles
   layout.tsx   Root document and product metadata
   page.tsx     Interactive Avatar company workspace
 src/lib/ai/
   avatar-model-gateway.ts  GPT-6 configuration and provider boundary
 src/lib/workspace/  SQLite store, retrieval, validation, local access guard
-src/components/    Company onboarding and memory editor
+src/lib/auth/       Authentication configuration and local secrets
+src/lib/tenancy/    Company membership and isolated data access
+src/lib/connectors/ Gmail transport, encryption, validation, model tools
+src/components/    Sign-in, company picker, team, memory, Gmail, approvals
 tests/             Local tests (no OpenAI usage)
 ```
 
 ## Try the working slice
 
-1. Open the local app and create a workspace with a name and timezone.
+1. Open the local app, create an employee account, then create a company with a name and timezone. Use a unique password and save it privately; password reset is not available yet.
 2. Open **Company memory**, add a title and a short non-sensitive note, then save.
 3. Ask a question using words from the note. Relevant notes are supplied to the
    model and listed beneath its answer; numbered citations are model-generated
@@ -141,39 +158,65 @@ tests/             Local tests (no OpenAI usage)
 5. Edit or delete a note. Future retrieval uses the latest library. Existing chat
    replies are historical and are not rewritten or erased by deleting a note.
 
-The initial manual QA workspace and check-in note are explicitly labeled demo
-data. They are saved only on the local machine, not seeded for other users.
+6. In **Team**, create an invitation code for a trusted employee. Share it
+   privately. They create their own account and enter it on the company picker.
+   Codes are email-bound, single-use, and expire after 24 hours. No invitation
+   email is sent automatically.
+7. Follow [Gmail setup](docs/GMAIL-SETUP.md) to connect a personal test mailbox.
+   Search and read mail, prepare an email, then review or reject it in **My approvals**.
+
+The previous single-user `.avatar-data/workspace.sqlite` is preserved untouched.
+It is **not automatically assigned to the first account that signs up**. New
+companies start empty. Importing legacy data requires an explicit, owner-verified
+migration; this version does not perform one.
 
 ## Storage, privacy, and current limits
 
-- Private data is stored in `.avatar-data/workspace.sqlite` and SQLite journal
-  files. The directory is Git-ignored and created with owner-only permissions.
-  It is **not encrypted** and is not a cloud backup. To back it up, stop Avatar
+- Private data is stored under `.avatar-data`: `auth.sqlite` for accounts,
+  `tenants.sqlite` for memberships, connections and actions, and
+  `companies/<company-id>/` for shared memory and separate employee chat databases.
+  The directory is Git-ignored and created with owner-only permissions.
+  Gmail tokens are encrypted; memory, email proposals, chat contents, and account
+  metadata are **not encrypted**. It is not a cloud backup. To back it up, stop Avatar
   and copy the entire `.avatar-data` directory to a private location.
 - No new database account, subscription, or paid hosting is needed for this step.
   This uses Node's built-in SQLite driver, still experimental in Node 22.
-- This is **one local workspace**, not employee authentication or multi-tenant
-  isolation. There is no customer-facing route and all notes are internal.
+- Company access is checked from the signed-in session on every protected request;
+  a browser-supplied company ID does not grant membership. Owners manage the team
+  and company profile; employees can edit shared memory. Chats, Gmail connections,
+  and approvals are private per employee/company. Anyone with local filesystem
+  access can bypass application controls: this is not a hostile-host boundary.
+- Sign-in sessions expire after 12 hours and are revocable on logout. Passwords
+  use Better Auth's password hashing; local cookies are HttpOnly and SameSite=Lax.
+  Auth attempts have a persistent local rate limit. Emails are not verified and
+  account recovery, MFA, SSO, and customer identities are not implemented.
 - Company details, up to four keyword-matched notes (12,000 content characters),
   and the latest conversation context (24 messages / 32,000 characters) go to
   OpenAI when chatting. `store: false` is not a claim of zero provider retention.
-  The model does not have every saved chat, a crawler, or connected company tools.
+  With **Use my Gmail** enabled, retrieved mail can also go to OpenAI. This may
+  include personal data: connect only an account you are authorized to use and
+  avoid sensitive mail in tests. The model does not have every saved chat or a crawler.
 - Limits: 100 notes of up to 8,000 characters, 100 conversations, and 500 messages
-  per conversation. Keyword retrieval may miss synonyms and needs evaluation
+  per conversation; ten company memberships per account; 30 email proposals per
+  hour per employee/company. Keyword retrieval may miss synonyms and needs evaluation
   before replacing it with semantic search.
 - Questions are saved when accepted. Only completed replies are saved; a stopped,
   failed, or truncated answer is discarded and its error is shown in the UI.
 - Memory is untrusted reference data, not instructions. Prompt safeguards are
-  defense in depth, not a security boundary. Tool execution must add server-side
-  permissions and approval checks independently.
+  defense in depth, not a security boundary. Gmail uses independent server-side
+  permissions and human approval checks. Inbound email never triggers actions
+  automatically. Unknown send outcomes are blocked, not retried; see the Gmail guide.
+- Approval audit events are stored with company, actor, action, and timestamp.
+  The UI shows each employee's recent action statuses. It is not a tamper-proof
+  compliance log. Data retention/deletion, monitoring, and admin audit export remain future work.
 
 ## Next build milestones
 
-1. Employee sign-in, company membership, and a hosted database with tested tenant
-   isolation; remove the local-only restriction only once those checks exist.
-2. First OAuth connector with least-privilege scopes and read-only retrieval.
-3. An approval-backed action with a durable execution log, retries, and error
-   recovery; then expand into reusable workflows and a connector library.
+1. Finish Google's OAuth configuration and a user-approved live Gmail test.
+2. Verified email, account recovery, managed database/secrets, deployment security
+   and Google verification before allowing real businesses remote access.
+3. Reusable workflows and more connectors, with permission-aware retrieval,
+   provider-specific recovery, and stronger evaluations for untrusted data.
 4. Separate customer identities, approved public knowledge, and customer channels.
 5. Scheduling, proactive notifications, and authenticated agent communication.
 

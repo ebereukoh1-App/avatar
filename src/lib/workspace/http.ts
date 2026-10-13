@@ -4,10 +4,11 @@ import { WorkspaceError } from "./validation.ts";
 export function requireLocalWorkspace(
   request: Request,
   environment = process.env.NODE_ENV,
+  oauthReturn = false,
 ) {
   if (environment === "production")
     throw new WorkspaceError(
-      "This local workspace is disabled in production. Company authentication is required before deployment.",
+      "This local prototype is disabled in production pending hosted security, email verification, and account recovery setup.",
       403,
     );
   const url = new URL(request.url);
@@ -19,7 +20,7 @@ export function requireLocalWorkspace(
   const origin = request.headers.get("origin");
   if (
     (origin && origin !== url.origin) ||
-    request.headers.get("sec-fetch-site") === "cross-site"
+    (!oauthReturn && request.headers.get("sec-fetch-site") === "cross-site")
   )
     throw new WorkspaceError("Cross-site requests are not allowed.", 403);
 }

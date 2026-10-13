@@ -16,10 +16,20 @@ export async function requestJson<T>(
   const response = await fetch(url, {
     method,
     cache: "no-store",
-    headers:
-      value === undefined ? undefined : { "Content-Type": "application/json" },
+    headers: workspaceHeaders(value !== undefined),
     body: value === undefined ? undefined : JSON.stringify(value),
   });
   if (!response.ok) throw new Error(await responseError(response));
   return response.json() as Promise<T>;
+}
+
+export function workspaceHeaders(json = true) {
+  const headers: Record<string, string> = json
+    ? { "Content-Type": "application/json" }
+    : {};
+  if (typeof window !== "undefined") {
+    const company = new URL(window.location.href).searchParams.get("company");
+    if (company) headers["x-avatar-company"] = company;
+  }
+  return headers;
 }

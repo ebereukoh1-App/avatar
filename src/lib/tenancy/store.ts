@@ -1,0 +1,477 @@
+import { randomBytes, randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
+import { hash, seal, unseal } from "../connectors/secrets.ts";
+import { WorkspaceError } from "../workspace/validation.ts";
+import { parseEmail } from "../connectors/validation.ts";
+import type { CompanyProfile } from "../workspace/types.ts";
+import type {
+  EmailAction,
+  EmailDraft,
+  GmailConnection,
+  GmailTokens,
+  MemberInfo,
+  Membership,
+  Viewer,
+} from "./types.ts";
+
+export class TenantStore {
+  private db: DatabaseSync;
+  private key: string;
+  constructor(path: string, encryptionKey: string) {
+    this.key = encryptionKey;
+    this.db = new DatabaseSync(path, { timeout: 5000 });
+    this.db.exec(`
+      PRAGMA journal_mode=WAL;
+      PRAGMA foreign_keys=ON;
+      CREATE TABLE IF NOT EXISTS people(id TEXT PRIMARY KEY, email TEXT NOT NULL, name TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS companies(id TEXT PRIMARY KEY, profile TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS members(companyId TEXT REFERENCES companies(id), userId TEXT REFERENCES people(id), role TEXT CHECK(role IN ('owner','employee')), PRIMARY KEY(companyId,userId));
+      CREATE TABLE IF NOT EXISTS invitations(id TEXT PRIMARY KEY, companyId TEXT REFERENCES companies(id), email TEXT NOT NULL, tokenHash TEXT UNIQUE NOT NULL, expiresAt INTEGER NOT NULL, usedAt INTEGER);
+      CREATE TABLE IF NOT EXISTS connections(id TEXT UNIQUE NOT NULL, companyId TEXT NOT NULL, userId TEXT NOT NULL, email TEXT NOT NULL, secret TEXT NOT NULL, connectedAt TEXT NOT NULL, PRIMARY KEY(companyId,userId), FOREIGN KEY(companyId,userId) REFERENCES members(companyId,userId) ON DELETE CASCADE);
+      CREATE TABLE IF NOT EXISTS oauth(stateHash TEXT PRIMARY KEY, companyId TEXT NOT NULL, userId TEXT NOT NULL, sessionId TEXT NOT NULL, verifier TEXT NOT NULL, expiresAt INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS actions(id TEXT PRIMARY KEY, companyId TEXT NOT NULL, userId TEXT NOT NULL, connectionId TEXT NOT NULL, sender TEXT NOT NULL, payload TEXT NOT NULL, digest TEXT NOT NULL, status TEXT NOT NULL, createdAt TEXT NOT NULL, expiresAt INTEGER NOT NULL, startedAt INTEGER, providerId TEXT, detail TEXT);
+      CREATE INDEX IF NOT EXISTS actions_owner ON actions(companyId,userId,createdAt);
+      CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, companyId TEXT NOT NULL, userId TEXT NOT NULL, actionId TEXT, event TEXT NOT NULL, at TEXT NOT NULL);
+    `);
+  }
+  close() {
+    this.db.close();
+  }
+  private tx<T>(fn: () => T): T {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const value = fn();
+      this.db.exec("COMMIT");
+      return value;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+  registerViewer(viewer: Viewer) {
+    this.db
+      .prepare(
+        "INSERT INTO people(id,email,name) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET email=excluded.email,name=excluded.name",
+      )
+      .run(viewer.id, viewer.email.toLowerCase(), viewer.name);
+  }
+  companies(userId: string): Membership[] {
+    return this.db
+      .prepare(
+        "SELECT c.id AS companyId,json_extract(c.profile,'$.name') AS name,m.role FROM companies c JOIN members m ON m.companyId=c.id WHERE m.userId=? ORDER BY name",
+      )
+      .all(userId) as Membership[];
+  }
+  member(companyId: string, userId: string, owner = false): Membership["role"] {
+    const membership = this.db
+      .prepare("SELECT role FROM members WHERE companyId=? AND userId=?")
+      .get(companyId, userId);
+    if (!membership)
+      throw new WorkspaceError("Company not found or access revoked.", 404);
+    if (owner && membership.role !== "owner")
+      throw new WorkspaceError("Only the company owner can do this.", 403);
+    return membership.role as Membership["role"];
+  }
+  profile(companyId: string, userId: string): CompanyProfile {
+    this.member(companyId, userId);
+    return JSON.parse(
+      String(
+        this.db
+          .prepare("SELECT profile FROM companies WHERE id=?")
+          .get(companyId)?.profile,
+      ),
+    );
+  }
+  createCompany(viewer: Viewer, profile: CompanyProfile) {
+    return this.tx(() => {
+      this.registerViewer(viewer);
+      if (this.companies(viewer.id).length >= 10)
+        throw new WorkspaceError(
+          "This prototype allows ten companies per account.",
+          409,
+        );
+      const id = randomUUID();
+      this.db
+        .prepare("INSERT INTO companies(id,profile) VALUES(?,?)")
+        .run(id, JSON.stringify(profile));
+      this.db
+        .prepare(
+          "INSERT INTO members(companyId,userId,role) VALUES(?,?,'owner')",
+        )
+        .run(id, viewer.id);
+      this.record(id, viewer.id, "company.created");
+      return id;
+    });
+  }
+  saveProfile(companyId: string, userId: string, profile: CompanyProfile) {
+    this.member(companyId, userId, true);
+    this.db
+      .prepare("UPDATE companies SET profile=? WHERE id=?")
+      .run(JSON.stringify(profile), companyId);
+  }
+  members(companyId: string, userId: string): MemberInfo[] {
+    this.member(companyId, userId, true);
+    return this.db
+      .prepare(
+        "SELECT m.userId,p.email,p.name,m.role FROM members m JOIN people p ON p.id=m.userId WHERE m.companyId=? ORDER BY m.role DESC,p.name",
+      )
+      .all(companyId) as MemberInfo[];
+  }
+  invite(companyId: string, userId: string, email: string) {
+    this.member(companyId, userId, true);
+    if (
+      Number(
+        this.db
+          .prepare(
+            "SELECT COUNT(*) AS n FROM invitations WHERE companyId=? AND usedAt IS NULL AND expiresAt>?",
+          )
+          .get(companyId, Date.now())?.n,
+      ) >= 50
+    )
+      throw new WorkspaceError("Too many pending invitations.", 429);
+    const token = randomBytes(32).toString("base64url");
+    this.db
+      .prepare(
+        "INSERT INTO invitations(id,companyId,email,tokenHash,expiresAt) VALUES(?,?,?,?,?)",
+      )
+      .run(
+        randomUUID(),
+        companyId,
+        email.toLowerCase(),
+        hash(token),
+        Date.now() + 24 * 60 * 60 * 1000,
+      );
+    this.record(companyId, userId, "member.invited");
+    return token;
+  }
+  acceptInvite(viewer: Viewer, token: string) {
+    return this.tx(() => {
+      const invitation = this.db
+        .prepare(
+          "SELECT * FROM invitations WHERE tokenHash=? AND usedAt IS NULL AND expiresAt>?",
+        )
+        .get(hash(token), Date.now());
+      if (!invitation || invitation.email !== viewer.email.toLowerCase())
+        throw new WorkspaceError(
+          "Invitation is invalid, expired, or intended for another email.",
+          403,
+        );
+      this.registerViewer(viewer);
+      this.db
+        .prepare(
+          "INSERT INTO members(companyId,userId,role) VALUES(?,?,'employee') ON CONFLICT(companyId,userId) DO NOTHING",
+        )
+        .run(String(invitation.companyId), viewer.id);
+      this.db
+        .prepare("UPDATE invitations SET usedAt=? WHERE id=?")
+        .run(Date.now(), String(invitation.id));
+      this.record(String(invitation.companyId), viewer.id, "member.joined");
+      return String(invitation.companyId);
+    });
+  }
+  removeMember(companyId: string, userId: string, removedUserId: string) {
+    this.tx(() => {
+      this.member(companyId, userId, true);
+      if (userId === removedUserId)
+        throw new WorkspaceError(
+          "The owner cannot remove their own membership.",
+          409,
+        );
+      const person = this.db
+        .prepare("SELECT email FROM people WHERE id=?")
+        .get(removedUserId);
+      this.db
+        .prepare(
+          "DELETE FROM members WHERE companyId=? AND userId=? AND role='employee'",
+        )
+        .run(companyId, removedUserId);
+      this.db
+        .prepare("DELETE FROM oauth WHERE companyId=? AND userId=?")
+        .run(companyId, removedUserId);
+      if (person)
+        this.db
+          .prepare(
+            "UPDATE invitations SET usedAt=? WHERE companyId=? AND email=? AND usedAt IS NULL",
+          )
+          .run(Date.now(), companyId, String(person.email));
+      this.db
+        .prepare(
+          "UPDATE actions SET status='rejected',detail='Company access revoked.' WHERE companyId=? AND userId=? AND status='pending'",
+        )
+        .run(companyId, removedUserId);
+      this.record(companyId, userId, "member.removed");
+    });
+  }
+  connection(companyId: string, userId: string): GmailConnection | null {
+    this.member(companyId, userId);
+    return (
+      (this.db
+        .prepare(
+          "SELECT id,email,connectedAt FROM connections WHERE companyId=? AND userId=?",
+        )
+        .get(companyId, userId) as GmailConnection | undefined) ?? null
+    );
+  }
+  connect(
+    companyId: string,
+    userId: string,
+    email: string,
+    tokens: GmailTokens,
+  ) {
+    this.member(companyId, userId);
+    const id = randomUUID();
+    const secret = seal(tokens, this.key, `${companyId}:${userId}:${id}`);
+    this.db
+      .prepare(
+        "INSERT INTO connections(id,companyId,userId,email,secret,connectedAt) VALUES(?,?,?,?,?,?) ON CONFLICT(companyId,userId) DO UPDATE SET id=excluded.id,email=excluded.email,secret=excluded.secret,connectedAt=excluded.connectedAt",
+      )
+      .run(id, companyId, userId, email, secret, new Date().toISOString());
+    this.record(companyId, userId, "gmail.connected");
+    return this.connection(companyId, userId)!;
+  }
+  tokens(companyId: string, userId: string, connectionId: string): GmailTokens {
+    this.member(companyId, userId);
+    const row = this.db
+      .prepare(
+        "SELECT secret FROM connections WHERE companyId=? AND userId=? AND id=?",
+      )
+      .get(companyId, userId, connectionId);
+    if (!row)
+      throw new WorkspaceError(
+        "Gmail connection changed or was disconnected. Reconnect and prepare a new action.",
+        409,
+      );
+    return unseal(
+      String(row.secret),
+      this.key,
+      `${companyId}:${userId}:${connectionId}`,
+    );
+  }
+  updateTokens(
+    companyId: string,
+    userId: string,
+    connectionId: string,
+    tokens: GmailTokens,
+  ) {
+    this.member(companyId, userId);
+    if (
+      !this.db
+        .prepare(
+          "UPDATE connections SET secret=? WHERE companyId=? AND userId=? AND id=?",
+        )
+        .run(
+          seal(tokens, this.key, `${companyId}:${userId}:${connectionId}`),
+          companyId,
+          userId,
+          connectionId,
+        ).changes
+    )
+      throw new WorkspaceError("Gmail was disconnected.", 409);
+  }
+  disconnect(companyId: string, userId: string) {
+    this.member(companyId, userId);
+    this.db
+      .prepare("DELETE FROM connections WHERE companyId=? AND userId=?")
+      .run(companyId, userId);
+    this.db
+      .prepare("DELETE FROM oauth WHERE companyId=? AND userId=?")
+      .run(companyId, userId);
+    this.db
+      .prepare(
+        "UPDATE actions SET status='rejected',detail='Gmail disconnected.' WHERE companyId=? AND userId=? AND status='pending'",
+      )
+      .run(companyId, userId);
+    this.record(companyId, userId, "gmail.disconnected");
+  }
+  createOAuthState(
+    companyId: string,
+    userId: string,
+    sessionId: string,
+    verifier: string,
+  ) {
+    this.member(companyId, userId);
+    const state = randomBytes(32).toString("base64url");
+    this.db
+      .prepare(
+        "DELETE FROM oauth WHERE expiresAt<? OR (companyId=? AND userId=?)",
+      )
+      .run(Date.now(), companyId, userId);
+    this.db
+      .prepare("INSERT INTO oauth VALUES(?,?,?,?,?,?)")
+      .run(
+        hash(state),
+        companyId,
+        userId,
+        sessionId,
+        seal(verifier, this.key, hash(state)),
+        Date.now() + 600_000,
+      );
+    return state;
+  }
+  consumeOAuthState(state: string, userId: string, sessionId: string) {
+    return this.tx(() => {
+      const row = this.db
+        .prepare(
+          "SELECT * FROM oauth WHERE stateHash=? AND userId=? AND sessionId=? AND expiresAt>?",
+        )
+        .get(hash(state), userId, sessionId, Date.now());
+      if (!row)
+        throw new WorkspaceError(
+          "Gmail authorization expired or belongs to a different session. Start again.",
+          403,
+        );
+      this.member(String(row.companyId), userId);
+      this.db.prepare("DELETE FROM oauth WHERE stateHash=?").run(hash(state));
+      return {
+        companyId: String(row.companyId),
+        verifier: unseal<string>(String(row.verifier), this.key, hash(state)),
+      };
+    });
+  }
+  propose(companyId: string, userId: string, draft: EmailDraft): EmailAction {
+    this.member(companyId, userId);
+    draft = parseEmail(draft);
+    const connection = this.connection(companyId, userId);
+    if (!connection)
+      throw new WorkspaceError("Connect your Gmail account first.", 409);
+    if (
+      Number(
+        this.db
+          .prepare(
+            "SELECT COUNT(*) AS n FROM actions WHERE companyId=? AND userId=? AND createdAt>?",
+          )
+          .get(
+            companyId,
+            userId,
+            new Date(Date.now() - 60 * 60 * 1000).toISOString(),
+          )?.n,
+      ) >= 30
+    )
+      throw new WorkspaceError(
+        "This prototype allows 30 email proposals per hour.",
+        429,
+      );
+    const id = randomUUID();
+    const digest = hash(
+      JSON.stringify({
+        id,
+        companyId,
+        userId,
+        connectionId: connection.id,
+        sender: connection.email,
+        ...draft,
+      }),
+    );
+    this.db
+      .prepare(
+        "INSERT INTO actions(id,companyId,userId,connectionId,sender,payload,digest,status,createdAt,expiresAt) VALUES(?,?,?,?,?,?,?,'pending',?,?)",
+      )
+      .run(
+        id,
+        companyId,
+        userId,
+        connection.id,
+        connection.email,
+        JSON.stringify(draft),
+        digest,
+        new Date().toISOString(),
+        Date.now() + 30 * 60 * 1000,
+      );
+    this.record(companyId, userId, "email.proposed", id);
+    return this.action(companyId, userId, id);
+  }
+  action(companyId: string, userId: string, id: string): EmailAction {
+    this.member(companyId, userId);
+    const row = this.db
+      .prepare(
+        "SELECT id,connectionId,sender,payload,digest,status,createdAt,expiresAt,providerId,detail FROM actions WHERE companyId=? AND userId=? AND id=?",
+      )
+      .get(companyId, userId, id);
+    if (!row) throw new WorkspaceError("Action not found.", 404);
+    const { payload, ...rest } = row;
+    return { ...rest, ...JSON.parse(String(payload)) } as EmailAction;
+  }
+  actions(companyId: string, userId: string): EmailAction[] {
+    this.member(companyId, userId);
+    this.db
+      .prepare(
+        "UPDATE actions SET status='uncertain',detail='Send process interrupted. Check Gmail Sent; Avatar will not resend automatically.' WHERE companyId=? AND userId=? AND status='sending' AND startedAt<?",
+      )
+      .run(companyId, userId, Date.now() - 120_000);
+    return this.db
+      .prepare(
+        "SELECT id FROM actions WHERE companyId=? AND userId=? ORDER BY createdAt DESC LIMIT 50",
+      )
+      .all(companyId, userId)
+      .map((row) => this.action(companyId, userId, String(row.id)));
+  }
+  claimSend(companyId: string, userId: string, id: string, digest: string) {
+    return this.tx(() => {
+      const action = this.action(companyId, userId, id);
+      if (digest !== action.digest)
+        throw new WorkspaceError(
+          "Email content does not match the reviewed approval.",
+          409,
+        );
+      if (action.status !== "pending")
+        throw new WorkspaceError(
+          "This action has already been handled. It will not be sent again.",
+          409,
+        );
+      if (action.expiresAt < Date.now())
+        throw new WorkspaceError("Approval expired. Prepare a new email.", 409);
+      if (this.connection(companyId, userId)?.id !== action.connectionId)
+        throw new WorkspaceError(
+          "The sending account changed. Prepare a new email.",
+          409,
+        );
+      this.db
+        .prepare(
+          "UPDATE actions SET status='sending',startedAt=? WHERE id=? AND status='pending'",
+        )
+        .run(Date.now(), id);
+      this.record(companyId, userId, "email.approved_and_claimed", id);
+      return action;
+    });
+  }
+  reject(companyId: string, userId: string, id: string) {
+    this.member(companyId, userId);
+    if (
+      !this.db
+        .prepare(
+          "UPDATE actions SET status='rejected' WHERE companyId=? AND userId=? AND id=? AND status='pending'",
+        )
+        .run(companyId, userId, id).changes
+    )
+      throw new WorkspaceError("Action is not pending.", 409);
+    this.record(companyId, userId, "email.rejected", id);
+  }
+  finishSend(
+    companyId: string,
+    userId: string,
+    id: string,
+    status: "sent" | "uncertain" | "failed",
+    providerId: string | null,
+    detail: string | null,
+  ) {
+    // Record the outcome even if membership was revoked while Google's response was in flight.
+    this.db
+      .prepare(
+        "UPDATE actions SET status=?,providerId=?,detail=? WHERE companyId=? AND userId=? AND id=? AND status IN ('sending','uncertain')",
+      )
+      .run(status, providerId, detail, companyId, userId, id);
+    this.record(companyId, userId, `email.${status}`, id);
+  }
+  private record(
+    companyId: string,
+    userId: string,
+    event: string,
+    actionId: string | null = null,
+  ) {
+    this.db
+      .prepare(
+        "INSERT INTO audit(companyId,userId,actionId,event,at) VALUES(?,?,?,?,?)",
+      )
+      .run(companyId, userId, actionId, event, new Date().toISOString());
+  }
+}
