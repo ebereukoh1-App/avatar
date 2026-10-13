@@ -38,7 +38,28 @@ they are not a claim that a particular calendar day is finished. No fabricated c
 - **Planned:** not yet implemented.
 - **Deferred:** explicitly postponed or outside this release.
 
-## Today: admin permissions and team role changes (Day 3)
+## Today: website input and Markdown upload fixes (Days 6–7)
+
+- [x] Accept domains and `www.` addresses without requiring a typed `https://`.
+- [x] Trim surrounding whitespace and preserve explicit HTTP/HTTPS addresses.
+- [x] Handle safe www/non-www robots redirects and HTTP-to-HTTPS upgrades.
+- [x] Keep robots disallow, public-DNS checks, redirect limits and private-network protections.
+- [x] Make `.md`, uppercase `.MD` and `.markdown` support explicit in the picker.
+- [x] Test Markdown multipart upload, extraction and review with varied browser MIME types.
+- [x] Verify the browser accepts `www.noodleseed.com` and selects a `.md` file.
+- [x] Live-test the exact `www.noodleseed.com` importer without saving a new source.
+
+The live test followed the site's canonical redirect and extracted one page from
+`https://noodleseed.com/` (3,600 characters at verification time). Browser checks
+did not create, enable, remove or change any existing company sources. Markdown
+extraction/review tests use isolated databases; selecting README.md in the picker
+was cancelled before upload. No model credits were used.
+
+Verification: 68 automated tests, lint, TypeScript, formatting and production
+build passed. Five new tests cover input normalization, Markdown upload/review,
+scheme-less crawling, canonical redirects and unsafe redirect rejection.
+
+### Previous increment: admin permissions and team role changes (Day 3)
 
 - [x] Add delegated Admin access with owner-only appointment/removal of admins.
 - [x] Allow admins to manage Employee/Viewer roles and company details.
@@ -181,15 +202,16 @@ Do not count the founder's local test workspace as three businesses.
 
 ## Evidence log
 
-| Checkpoint                              | Evidence         | Scope                                                                                                                                               |
-| --------------------------------------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Secure streaming chat                   | Commit `7cb0646` | Local app foundation                                                                                                                                |
-| Explicit OpenAI identity                | Commit `a13a92a` | Organization/project required; key stays server-side                                                                                                |
-| Saved chats and company memory          | Commit `67508c4` | Local persistence                                                                                                                                   |
-| Employee workspaces and Gmail approvals | Commit `1826b28` | Isolation and mock-provider tests; live OAuth not verified                                                                                          |
-| Document/website memory                 | Commit `abc30d9` | 47 tests, lint/types/format/build passed in preceding build                                                                                         |
-| Sprint recovery and viewer permissions  | Commit `96a3198` | 53 tests and checks/build passed; Team UI verified; real viewer browser session not yet tested                                                      |
-| Delegated administration and role edits | Commit `e8cec09` | 63 tests and checks/build passed; owner Team UI checked; migration preserved local membership counts; multi-account browser walkthrough outstanding |
+| Checkpoint                              | Evidence         | Scope                                                                                                                                                   |
+| --------------------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Secure streaming chat                   | Commit `7cb0646` | Local app foundation                                                                                                                                    |
+| Explicit OpenAI identity                | Commit `a13a92a` | Organization/project required; key stays server-side                                                                                                    |
+| Saved chats and company memory          | Commit `67508c4` | Local persistence                                                                                                                                       |
+| Employee workspaces and Gmail approvals | Commit `1826b28` | Isolation and mock-provider tests; live OAuth not verified                                                                                              |
+| Document/website memory                 | Commit `abc30d9` | 47 tests, lint/types/format/build passed in preceding build                                                                                             |
+| Sprint recovery and viewer permissions  | Commit `96a3198` | 53 tests and checks/build passed; Team UI verified; real viewer browser session not yet tested                                                          |
+| Delegated administration and role edits | Commit `e8cec09` | 63 tests and checks/build passed; owner Team UI checked; migration preserved local membership counts; multi-account browser walkthrough outstanding     |
+| Website input and Markdown imports      | Commit `eb338b9` | 68 tests and checks/build passed; bare URL and Markdown picker browser checks; live www.noodleseed.com import succeeded without changing company memory |
 
 ## Next queued foundation work
 
