@@ -26,6 +26,8 @@ mailbox owner's consent. This remains a local prototype, not a public deployment
 - GPT-6 Luna with low reasoning effort and concise output for the MVP
 - Per-request input/output limits, timeouts, and token-usage logs
 - Company profile and editable, searchable plain-text company memory
+- Document and public-website imports with extracted-text review, source references,
+  pause/removal, and explicit website refresh
 - SQLite-backed conversations that survive refreshes and server restarts
 - Bounded keyword retrieval with source titles displayed alongside replies
 - Production and cross-origin safety gates on all workspace APIs
@@ -125,6 +127,7 @@ src/app/
   api/chat/route.ts  Server-owned history and NDJSON reply stream
   api/workspace/    Company setup and workspace snapshot
   api/memory/       Validated memory create/edit/delete
+  api/knowledge/    Document upload, website ingestion, source review and controls
   api/conversations/  Read saved conversation messages
   api/auth/         Better Auth handlers
   api/session/      Current employee and company memberships
@@ -142,6 +145,8 @@ src/lib/workspace/  SQLite store, retrieval, validation, local access guard
 src/lib/auth/       Authentication configuration and local secrets
 src/lib/tenancy/    Company membership and isolated data access
 src/lib/connectors/ Gmail transport, encryption, validation, model tools
+src/lib/knowledge/  Company-isolated source storage, chunking and safe importers
+scripts/extract-document.mjs  Bounded PDF/DOCX/TXT/Markdown extraction worker
 src/components/    Sign-in, company picker, team, memory, Gmail, approvals
 tests/             Local tests (no OpenAI usage)
 ```
@@ -149,14 +154,18 @@ tests/             Local tests (no OpenAI usage)
 ## Try the working slice
 
 1. Open the local app, create an employee account, then create a company with a name and timezone. Use a unique password and save it privately; password reset is not available yet.
-2. Open **Company memory**, add a title and a short non-sensitive note, then save.
-3. Ask a question using words from the note. Relevant notes are supplied to the
+2. Open **Company memory** and upload a non-sensitive PDF, DOCX, TXT, or Markdown
+   document, or import a public website. Review the extracted text, then click
+   **Use in company memory**. You can still write a quick note manually.
+   See [Memory sources](docs/MEMORY-SOURCES.md) for formats, limits, and privacy.
+3. Ask a question using words from the source. Relevant excerpts are supplied to the
    model and listed beneath its answer; numbered citations are model-generated
    and should still be checked.
 4. Refresh the browser. The selected conversation reloads using its `?chat=` URL.
    Start a new conversation and reopen the old one from History/the sidebar.
-5. Edit or delete a note. Future retrieval uses the latest library. Existing chat
-   replies are historical and are not rewritten or erased by deleting a note.
+5. Pause, refresh, or remove a source, or edit/delete a quick note. Future retrieval
+   uses the current enabled library. Existing chat replies and context remain;
+   removing a source does not erase earlier conversations.
 
 6. In **Team**, create an invitation code for a trusted employee. Share it
    privately. They create their own account and enter it on the company picker.
@@ -174,7 +183,8 @@ migration; this version does not perform one.
 
 - Private data is stored under `.avatar-data`: `auth.sqlite` for accounts,
   `tenants.sqlite` for memberships, connections and actions, and
-  `companies/<company-id>/` for shared memory and separate employee chat databases.
+  `companies/<company-id>/` for shared notes, extracted sources in `knowledge.sqlite`,
+  and separate employee chat databases. Uploaded originals are not retained.
   The directory is Git-ignored and created with owner-only permissions.
   Gmail tokens are encrypted; memory, email proposals, chat contents, and account
   metadata are **not encrypted**. It is not a cloud backup. To back it up, stop Avatar
@@ -190,16 +200,21 @@ migration; this version does not perform one.
   use Better Auth's password hashing; local cookies are HttpOnly and SameSite=Lax.
   Auth attempts have a persistent local rate limit. Emails are not verified and
   account recovery, MFA, SSO, and customer identities are not implemented.
-- Company details, up to four keyword-matched notes (12,000 content characters),
+- Company details, up to four keyword-matched notes/source excerpts (12,000 content characters),
   and the latest conversation context (24 messages / 32,000 characters) go to
   OpenAI when chatting. `store: false` is not a claim of zero provider retention.
   With **Use my Gmail** enabled, retrieved mail can also go to OpenAI. This may
   include personal data: connect only an account you are authorized to use and
-  avoid sensitive mail in tests. The model does not have every saved chat or a crawler.
+  avoid sensitive mail in tests. The model does not have every saved chat or an
+  autonomous crawler. Website imports are started explicitly by an employee.
 - Limits: 100 notes of up to 8,000 characters, 100 conversations, and 500 messages
   per conversation; ten company memberships per account; 30 email proposals per
   hour per employee/company. Keyword retrieval may miss synonyms and needs evaluation
   before replacing it with semantic search.
+- Source limits: 25 per company, 5 MB per document, 100 PDF pages, 200,000 extracted
+  characters per source; website imports read at most five static public pages.
+  Up to two active imports and 30 starts per hour per company. No OCR, login-based
+  scraping, automated refresh, or embeddings yet. See the source guide for details.
 - Questions are saved when accepted. Only completed replies are saved; a stopped,
   failed, or truncated answer is discarded and its error is shown in the UI.
 - Memory is untrusted reference data, not instructions. Prompt safeguards are

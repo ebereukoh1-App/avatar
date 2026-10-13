@@ -8,10 +8,12 @@ import { WorkspaceStore } from "../workspace/store";
 import { WorkspaceError } from "../workspace/validation";
 import { TenantStore } from "./store";
 import { CompanyAccess } from "./workspace";
+import { KnowledgeStore } from "../knowledge/store";
 
 const runtime = globalThis as typeof globalThis & {
   avatarTenants?: TenantStore;
   avatarWorkspaces?: Map<string, WorkspaceStore>;
+  avatarKnowledge?: Map<string, KnowledgeStore>;
 };
 export function tenantStore() {
   runtime.avatarTenants ??= new TenantStore(
@@ -39,6 +41,13 @@ export function accessCompany(companyId: string, userId: string) {
   const directory = join(dataDirectory(), "companies", companyId);
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   runtime.avatarWorkspaces ??= new Map();
+  runtime.avatarKnowledge ??= new Map();
+  const knowledgePath = join(directory, "knowledge.sqlite");
+  let knowledge = runtime.avatarKnowledge.get(knowledgePath);
+  if (!knowledge) {
+    knowledge = new KnowledgeStore(knowledgePath);
+    runtime.avatarKnowledge.set(knowledgePath, knowledge);
+  }
   function db(name: string) {
     const path = join(directory, name);
     let db = runtime.avatarWorkspaces!.get(path);
@@ -54,6 +63,7 @@ export function accessCompany(companyId: string, userId: string) {
     userId,
     db("memory.sqlite"),
     db(`chat-${hash(userId)}.sqlite`),
+    knowledge,
   );
 }
 export async function requireCompany(request: Request) {

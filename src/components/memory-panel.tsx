@@ -3,6 +3,8 @@
 import { useState, type FormEvent } from "react";
 import { requestJson } from "@/lib/workspace/client";
 import type { MemoryNote } from "@/lib/workspace/types";
+import type { KnowledgeSource } from "@/lib/knowledge/types";
+import { KnowledgePanel } from "./knowledge-panel";
 
 function NoteEditor({
   note,
@@ -167,9 +169,13 @@ function NoteEditor({
 export function MemoryPanel({
   notes,
   onRefresh,
+  sources,
+  focusSource,
 }: {
   notes: MemoryNote[];
   onRefresh: () => Promise<void>;
+  sources: KnowledgeSource[];
+  focusSource?: string | null;
 }) {
   const [editing, setEditing] = useState<string | null>(null);
   const [search, setSearch] = useState("");
@@ -188,8 +194,8 @@ export function MemoryPanel({
             Company memory
           </h1>
           <p className="mt-2 max-w-xl text-sm leading-6 text-black/60">
-            Give Avatar facts it can refer to. Relevant notes are selected by
-            keyword when you ask a question.
+            Build company knowledge from documents, websites, and quick notes.
+            Avatar selects relevant excerpts when employees ask questions.
           </p>
         </div>
         <button
@@ -200,12 +206,12 @@ export function MemoryPanel({
             setNotice("");
           }}
         >
-          + Add memory
+          + Write a note
         </button>
       </div>
       <div className="mt-5 flex flex-wrap gap-2 text-xs text-black/65">
         <span className="rounded-full border border-black/10 bg-white px-3 py-1.5">
-          {notes.length} / 100 notes
+          {notes.length} / 100 quick notes
         </span>
         <span className="rounded-full border border-black/10 bg-white px-3 py-1.5">
           Saved on this Mac
@@ -215,10 +221,17 @@ export function MemoryPanel({
         </span>
       </div>
       <p className="mt-3 text-xs leading-5 text-black/55">
-        Selected excerpts are sent to OpenAI during chat. No crawling, file
-        upload, or external tool access yet. Use non-sensitive information for
-        now.
+        Relevant excerpts are sent to OpenAI during chat. Imports are reviewed
+        before use. Use non-sensitive information in this local prototype.
       </p>
+      <KnowledgePanel
+        sources={sources}
+        onRefresh={onRefresh}
+        focusSource={focusSource}
+      />
+      <h2 className="mt-10 border-t border-black/10 pt-7 text-lg font-semibold">
+        Quick notes
+      </h2>
       {notice && (
         <p role="status" className="mt-4 text-sm text-emerald-800">
           {notice}

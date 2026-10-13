@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { TenantStore } from "../src/lib/tenancy/store.ts";
 import { CompanyAccess } from "../src/lib/tenancy/workspace.ts";
 import { WorkspaceStore } from "../src/lib/workspace/store.ts";
+import { KnowledgeStore } from "../src/lib/knowledge/store.ts";
 import {
   GmailClient,
   encodeEmail,
@@ -92,19 +93,29 @@ test("company membership rejects cross-company reads, writes, and forged roles",
   }
 });
 
-test("company memory is shared but employee conversations are isolated, including after revocation", () => {
+test("company memory is shared but employee conversations are isolated, including after revocation", (t) => {
   const { store, a } = fixture();
   const memory = new WorkspaceStore(":memory:"),
     ownerChats = new WorkspaceStore(":memory:"),
     employeeChats = new WorkspaceStore(":memory:");
   try {
-    const own = new CompanyAccess(store, a, owner.id, memory, ownerChats);
+    const knowledge = new KnowledgeStore(":memory:");
+    t.after(() => knowledge.close());
+    const own = new CompanyAccess(
+      store,
+      a,
+      owner.id,
+      memory,
+      ownerChats,
+      knowledge,
+    );
     const other = new CompanyAccess(
       store,
       a,
       employee.id,
       memory,
       employeeChats,
+      knowledge,
     );
     const note = own.saveNote({ title: "Meeting", content: "Friday 10am" });
     assert.equal(other.snapshot().notes[0].id, note.id);

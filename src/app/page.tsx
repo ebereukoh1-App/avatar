@@ -55,6 +55,7 @@ function AvatarWorkspace({
   const [workspace, setWorkspace] = useState<CompanyWorkspace | null>(null);
   const [view, setView] = useState<View>("chat");
   const [useGmail, setUseGmail] = useState(false);
+  const [memorySource, setMemorySource] = useState<string | null>(null);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [messages, setMessages] = useState<DisplayMessage[]>([]);
   const [input, setInput] = useState("");
@@ -472,7 +473,12 @@ function AvatarWorkspace({
             </div>
           ) : view === "memory" ? (
             <div className="min-h-0 flex-1 overflow-y-auto px-5 md:px-10">
-              <MemoryPanel notes={workspace.notes} onRefresh={refresh} />
+              <MemoryPanel
+                notes={workspace.notes}
+                sources={workspace.sources}
+                onRefresh={refresh}
+                focusSource={memorySource}
+              />
             </div>
           ) : (
             <div className="flex min-h-0 flex-1 flex-col px-4 md:px-10">
@@ -496,21 +502,22 @@ function AvatarWorkspace({
                           the next step. Start with a conversation.
                         </p>
                       </div>
-                      {!workspace.notes.length && (
-                        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-black/10 bg-[#e8ece3] p-4">
-                          <p className="max-w-sm text-xs leading-5">
-                            Give Avatar its first memory—a team routine, policy,
-                            or useful company fact.
-                          </p>
-                          <button
-                            type="button"
-                            className="text-xs font-semibold underline"
-                            onClick={() => setView("memory")}
-                          >
-                            Add company memory →
-                          </button>
-                        </div>
-                      )}
+                      {!workspace.notes.length &&
+                        !workspace.sources.some((source) => source.enabled) && (
+                          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-black/10 bg-[#e8ece3] p-4">
+                            <p className="max-w-sm text-xs leading-5">
+                              Give Avatar its first source—a company document,
+                              website, or useful note.
+                            </p>
+                            <button
+                              type="button"
+                              className="text-xs font-semibold underline"
+                              onClick={() => setView("memory")}
+                            >
+                              Add company memory →
+                            </button>
+                          </div>
+                        )}
                       <div className="grid gap-3 sm:grid-cols-3">
                         {[
                           {
@@ -583,12 +590,27 @@ function AvatarWorkspace({
                             {message.sources.length > 0 && (
                               <div className="mt-3 border-t border-black/10 pt-2">
                                 <p className="text-[10px] font-medium tracking-wide text-black/50 uppercase">
-                                  Memory supplied for this reply
+                                  Sources supplied for this reply
                                 </p>
                                 <ol className="mt-1 space-y-1 text-xs text-black/60">
                                   {message.sources.map((source, index) => (
                                     <li key={source.id}>
-                                      [{index + 1}] {source.title}
+                                      {source.sourceId ? (
+                                        <button
+                                          type="button"
+                                          className="text-left underline"
+                                          onClick={() => {
+                                            setMemorySource(source.sourceId!);
+                                            setView("memory");
+                                          }}
+                                        >
+                                          [{index + 1}] {source.title} →
+                                        </button>
+                                      ) : (
+                                        <>
+                                          [{index + 1}] {source.title}
+                                        </>
+                                      )}
                                     </li>
                                   ))}
                                 </ol>

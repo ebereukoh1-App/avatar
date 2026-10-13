@@ -49,12 +49,17 @@ export async function POST(request: Request) {
       .slice(-2)
       .map((item) => item.content)
       .join("\n");
-    const notes = retrieveNotes(snapshot.notes, query);
-    const sources = notes.map(({ id, title, updatedAt }) => ({
-      id,
-      title,
-      updatedAt,
-    }));
+    const notes = retrieveNotes(store.retrievalNotes(), query);
+    const sources = notes.map(
+      ({ id, title, updatedAt, sourceId, locator, page }) => ({
+        id,
+        title,
+        updatedAt,
+        sourceId,
+        locator,
+        page,
+      }),
+    );
     const abort = new AbortController();
     const signal = AbortSignal.any([
       request.signal,

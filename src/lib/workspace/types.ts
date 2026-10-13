@@ -9,9 +9,15 @@ export type MemoryNote = {
   title: string;
   content: string;
   updatedAt: string;
+  sourceId?: string;
+  locator?: string;
+  page?: number;
 };
 
-export type MemorySource = Pick<MemoryNote, "id" | "title" | "updatedAt">;
+export type MemorySource = Pick<
+  MemoryNote,
+  "id" | "title" | "updatedAt" | "sourceId" | "locator" | "page"
+>;
 
 export type SavedMessage = {
   id: string;
