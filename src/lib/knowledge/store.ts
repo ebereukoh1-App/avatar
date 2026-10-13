@@ -213,11 +213,13 @@ export class KnowledgeStore {
     return this.source(id);
   }
   fail(id: string, lease: string, error: string) {
-    this.db
-      .prepare(
-        "UPDATE sources SET status='failed',enabled=0,error=?,lease=NULL WHERE id=? AND lease=?",
-      )
-      .run(error.slice(0, 300), id, lease);
+    return Boolean(
+      this.db
+        .prepare(
+          "UPDATE sources SET status='failed',enabled=0,error=?,lease=NULL WHERE id=? AND lease=?",
+        )
+        .run(error.slice(0, 300), id, lease).changes,
+    );
   }
   enable(id: string, enabled: boolean) {
     const source = this.source(id);

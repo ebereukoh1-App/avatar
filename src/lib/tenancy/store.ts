@@ -11,6 +11,16 @@ import {
   parseInviteRole,
 } from "./roles.ts";
 import { migrateRoles } from "./migrations.ts";
+import {
+  AUDIT_EVENTS,
+  AUDIT_PAGE_SIZE,
+  parseAuditQuery,
+  safeAuditDetails,
+  type AuditEvent,
+  type AuditOperationEvent,
+  type MemoryAuditEvent,
+  type AuditPage,
+} from "./audit.ts";
 import type { CompanyProfile } from "../workspace/types.ts";
 import type {
   EmailAction,
@@ -42,6 +52,9 @@ export class TenantStore {
       CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, companyId TEXT NOT NULL, userId TEXT NOT NULL, actionId TEXT, event TEXT NOT NULL, at TEXT NOT NULL);
     `);
     migrateRoles(this.db);
+    this.db.exec(
+      "CREATE INDEX IF NOT EXISTS audit_company_sequence ON audit(companyId,id DESC)",
+    );
   }
   close() {
     this.db.close();
@@ -164,6 +177,131 @@ export class TenantStore {
       )
       .all(companyId) as MemberInfo[];
   }
+  auditHistory(
+    companyId: string,
+    userId: string,
+    params = new URLSearchParams(),
+  ): AuditPage {
+    return this.tx(() => {
+      this.requireManager(companyId, userId);
+      const query = parseAuditQuery(params);
+      const events = (Object.keys(AUDIT_EVENTS) as AuditEvent[]).filter(
+        (event) =>
+          query.category === "All" || AUDIT_EVENTS[event][0] === query.category,
+      );
+      const shared = events.filter(
+        (event) => AUDIT_EVENTS[event][0] !== "My Gmail",
+      );
+      const privateEvents = events.filter(
+        (event) => AUDIT_EVENTS[event][0] === "My Gmail",
+      );
+      const placeholders = (items: string[]) =>
+        items.map(() => "?").join(",") || "NULL";
+      const rows = this.db
+        .prepare(
+          `SELECT a.id,a.event,a.at,a.userId AS actorId,p.name AS actorName,a.actionId,a.details FROM audit a LEFT JOIN people p ON p.id=a.userId WHERE a.companyId=? AND a.id<? AND (a.event IN (${placeholders(shared)}) OR (a.userId=? AND a.event IN (${placeholders(privateEvents)}))) ORDER BY a.id DESC LIMIT ?`,
+        )
+        .all(
+          companyId,
+          query.before ?? Number.MAX_SAFE_INTEGER,
+          ...shared,
+          userId,
+          ...privateEvents,
+          AUDIT_PAGE_SIZE + 1,
+        );
+      const entries = rows.slice(0, AUDIT_PAGE_SIZE).map((row) => {
+        let details: unknown;
+        try {
+          details = JSON.parse(String(row.details));
+        } catch {
+          details = null;
+        }
+        const event = row.event as AuditEvent;
+        const safeDetails = safeAuditDetails(details);
+        const automatic = ["access_revoked", "process_interrupted"].includes(
+          safeDetails.reason,
+        );
+        return {
+          id: Number(row.id),
+          event,
+          at: String(row.at),
+          actorId: automatic ? null : String(row.actorId),
+          actorName: automatic
+            ? "System"
+            : String(row.actorName ?? "Former member").slice(0, 100),
+          actionId:
+            AUDIT_EVENTS[event][0] === "My Gmail" && row.actionId
+              ? String(row.actionId).slice(0, 100)
+              : null,
+          details: safeDetails,
+        };
+      });
+      return {
+        entries,
+        nextCursor: rows.length > AUDIT_PAGE_SIZE ? entries.at(-1)!.id : null,
+      };
+    });
+  }
+  // Cross-database memory work and remote reads cannot share a transaction with
+  // this database. Persist intent first; an unmatched start means outcome unknown.
+  beginAuditOperation(
+    companyId: string,
+    userId: string,
+    event: AuditOperationEvent,
+  ) {
+    this.requireContributor(companyId, userId);
+    const operationId = randomUUID();
+    this.record(companyId, userId, event, null, {
+      operationId,
+      phase: "started",
+    });
+    return (
+      phase: "completed" | "failed" | "unchanged",
+      details: Record<string, string> = {},
+    ) => {
+      this.record(companyId, userId, event, null, {
+        ...details,
+        operationId,
+        phase,
+      });
+    };
+  }
+  auditedMemory<T>(
+    companyId: string,
+    userId: string,
+    event: MemoryAuditEvent,
+    operation: () => T,
+    details: Record<string, string> = {},
+  ): T {
+    const finish = this.beginAuditOperation(companyId, userId, event);
+    let result: T;
+    try {
+      result = operation();
+    } catch (error) {
+      finish("failed", details);
+      throw error;
+    }
+    // Deliberately outside catch: a log failure must not label a saved change failed.
+    try {
+      const references = { ...details };
+      if (
+        result &&
+        typeof result === "object" &&
+        "id" in result &&
+        typeof result.id === "string"
+      ) {
+        if (event === "memory.note_saved") references.noteId = result.id;
+        if (event === "memory.import_started") references.sourceId = result.id;
+      }
+      finish(result === false ? "unchanged" : "completed", references);
+    } catch {
+      throw new WorkspaceError(
+        "The change may have been saved, but its audit outcome could not be recorded. Refresh before retrying.",
+        503,
+      );
+    }
+    return result;
+  }
   invite(
     companyId: string,
     userId: string,
@@ -189,12 +327,13 @@ export class TenantStore {
       )
         throw new WorkspaceError("Too many pending invitations.", 429);
       const token = randomBytes(32).toString("base64url");
+      const invitationId = randomUUID();
       this.db
         .prepare(
           "INSERT INTO invitations(id,companyId,email,tokenHash,expiresAt,role,invitedBy) VALUES(?,?,?,?,?,?,?)",
         )
         .run(
-          randomUUID(),
+          invitationId,
           companyId,
           email.toLowerCase(),
           hash(token),
@@ -202,7 +341,10 @@ export class TenantStore {
           role,
           userId,
         );
-      this.record(companyId, userId, "member.invited");
+      this.record(companyId, userId, "member.invited", null, {
+        invitationId,
+        role,
+      });
       return token;
     });
   }
@@ -237,7 +379,7 @@ export class TenantStore {
         );
       }
       this.registerViewer(viewer);
-      this.db
+      const joined = this.db
         .prepare(
           "INSERT INTO members(companyId,userId,role) VALUES(?,?,?) ON CONFLICT(companyId,userId) DO NOTHING",
         )
@@ -245,7 +387,8 @@ export class TenantStore {
       this.db
         .prepare("UPDATE invitations SET usedAt=? WHERE id=?")
         .run(Date.now(), String(invitation.id));
-      this.record(String(invitation.companyId), viewer.id, "member.joined");
+      if (joined.changes)
+        this.record(companyId, viewer.id, "member.joined", null, { role });
       return String(invitation.companyId);
     });
   }
@@ -259,7 +402,7 @@ export class TenantStore {
       this.db
         .prepare("DELETE FROM members WHERE companyId=? AND userId=?")
         .run(companyId, removedUserId);
-      this.revokeCapabilities(companyId, removedUserId);
+      this.revokeCapabilities(companyId, removedUserId, userId);
       this.invalidateInvitations(companyId, removedUserId, true);
       this.record(companyId, userId, "member.removed", null, {
         targetId: removedUserId,
@@ -296,7 +439,8 @@ export class TenantStore {
       this.db
         .prepare("UPDATE members SET role=? WHERE companyId=? AND userId=?")
         .run(role, companyId, targetId);
-      if (role === "viewer") this.revokeCapabilities(companyId, targetId);
+      if (role === "viewer")
+        this.revokeCapabilities(companyId, targetId, actorId);
       this.invalidateInvitations(companyId, targetId, !canManageTeam(role));
       this.record(companyId, actorId, "member.role_changed", null, {
         targetId,
@@ -306,18 +450,27 @@ export class TenantStore {
       return { changed: true, role };
     });
   }
-  private revokeCapabilities(companyId: string, userId: string) {
+  private revokeCapabilities(
+    companyId: string,
+    userId: string,
+    initiatorId: string,
+  ) {
     this.db
       .prepare("DELETE FROM connections WHERE companyId=? AND userId=?")
       .run(companyId, userId);
     this.db
       .prepare("DELETE FROM oauth WHERE companyId=? AND userId=?")
       .run(companyId, userId);
-    this.db
+    const cancelled = this.db
       .prepare(
-        "UPDATE actions SET status='rejected',detail='Company action access revoked.' WHERE companyId=? AND userId=? AND status='pending'",
+        "UPDATE actions SET status='rejected',detail='Company action access revoked.' WHERE companyId=? AND userId=? AND status='pending' RETURNING id",
       )
-      .run(companyId, userId);
+      .all(companyId, userId);
+    for (const row of cancelled)
+      this.record(companyId, userId, "email.cancelled", String(row.id), {
+        reason: "access_revoked",
+        initiatorId,
+      });
   }
   private invalidateInvitations(
     companyId: string,
@@ -346,16 +499,18 @@ export class TenantStore {
     email: string,
     tokens: GmailTokens,
   ) {
-    this.requireContributor(companyId, userId);
-    const id = randomUUID();
-    const secret = seal(tokens, this.key, `${companyId}:${userId}:${id}`);
-    this.db
-      .prepare(
-        "INSERT INTO connections(id,companyId,userId,email,secret,connectedAt) VALUES(?,?,?,?,?,?) ON CONFLICT(companyId,userId) DO UPDATE SET id=excluded.id,email=excluded.email,secret=excluded.secret,connectedAt=excluded.connectedAt",
-      )
-      .run(id, companyId, userId, email, secret, new Date().toISOString());
-    this.record(companyId, userId, "gmail.connected");
-    return this.connection(companyId, userId)!;
+    return this.tx(() => {
+      this.requireContributor(companyId, userId);
+      const id = randomUUID();
+      const secret = seal(tokens, this.key, `${companyId}:${userId}:${id}`);
+      this.db
+        .prepare(
+          "INSERT INTO connections(id,companyId,userId,email,secret,connectedAt) VALUES(?,?,?,?,?,?) ON CONFLICT(companyId,userId) DO UPDATE SET id=excluded.id,email=excluded.email,secret=excluded.secret,connectedAt=excluded.connectedAt",
+        )
+        .run(id, companyId, userId, email, secret, new Date().toISOString());
+      this.record(companyId, userId, "gmail.connected");
+      return this.connection(companyId, userId)!;
+    });
   }
   tokens(companyId: string, userId: string, connectionId: string): GmailTokens {
     this.requireContributor(companyId, userId);
@@ -397,19 +552,25 @@ export class TenantStore {
       throw new WorkspaceError("Gmail was disconnected.", 409);
   }
   disconnect(companyId: string, userId: string) {
-    this.requireContributor(companyId, userId);
-    this.db
-      .prepare("DELETE FROM connections WHERE companyId=? AND userId=?")
-      .run(companyId, userId);
-    this.db
-      .prepare("DELETE FROM oauth WHERE companyId=? AND userId=?")
-      .run(companyId, userId);
-    this.db
-      .prepare(
-        "UPDATE actions SET status='rejected',detail='Gmail disconnected.' WHERE companyId=? AND userId=? AND status='pending'",
-      )
-      .run(companyId, userId);
-    this.record(companyId, userId, "gmail.disconnected");
+    this.tx(() => {
+      this.requireContributor(companyId, userId);
+      this.db
+        .prepare("DELETE FROM connections WHERE companyId=? AND userId=?")
+        .run(companyId, userId);
+      this.db
+        .prepare("DELETE FROM oauth WHERE companyId=? AND userId=?")
+        .run(companyId, userId);
+      const cancelled = this.db
+        .prepare(
+          "UPDATE actions SET status='rejected',detail='Gmail disconnected.' WHERE companyId=? AND userId=? AND status='pending' RETURNING id",
+        )
+        .all(companyId, userId);
+      for (const row of cancelled)
+        this.record(companyId, userId, "email.cancelled", String(row.id), {
+          reason: "gmail_disconnected",
+        });
+      this.record(companyId, userId, "gmail.disconnected");
+    });
   }
   createOAuthState(
     companyId: string,
@@ -457,56 +618,58 @@ export class TenantStore {
     });
   }
   propose(companyId: string, userId: string, draft: EmailDraft): EmailAction {
-    this.requireContributor(companyId, userId);
-    draft = parseEmail(draft);
-    const connection = this.connection(companyId, userId);
-    if (!connection)
-      throw new WorkspaceError("Connect your Gmail account first.", 409);
-    if (
-      Number(
-        this.db
-          .prepare(
-            "SELECT COUNT(*) AS n FROM actions WHERE companyId=? AND userId=? AND createdAt>?",
-          )
-          .get(
-            companyId,
-            userId,
-            new Date(Date.now() - 60 * 60 * 1000).toISOString(),
-          )?.n,
-      ) >= 30
-    )
-      throw new WorkspaceError(
-        "This prototype allows 30 email proposals per hour.",
-        429,
-      );
-    const id = randomUUID();
-    const digest = hash(
-      JSON.stringify({
-        id,
-        companyId,
-        userId,
-        connectionId: connection.id,
-        sender: connection.email,
-        ...draft,
-      }),
-    );
-    this.db
-      .prepare(
-        "INSERT INTO actions(id,companyId,userId,connectionId,sender,payload,digest,status,createdAt,expiresAt) VALUES(?,?,?,?,?,?,?,'pending',?,?)",
+    return this.tx(() => {
+      this.requireContributor(companyId, userId);
+      draft = parseEmail(draft);
+      const connection = this.connection(companyId, userId);
+      if (!connection)
+        throw new WorkspaceError("Connect your Gmail account first.", 409);
+      if (
+        Number(
+          this.db
+            .prepare(
+              "SELECT COUNT(*) AS n FROM actions WHERE companyId=? AND userId=? AND createdAt>?",
+            )
+            .get(
+              companyId,
+              userId,
+              new Date(Date.now() - 60 * 60 * 1000).toISOString(),
+            )?.n,
+        ) >= 30
       )
-      .run(
-        id,
-        companyId,
-        userId,
-        connection.id,
-        connection.email,
-        JSON.stringify(draft),
-        digest,
-        new Date().toISOString(),
-        Date.now() + 30 * 60 * 1000,
+        throw new WorkspaceError(
+          "This prototype allows 30 email proposals per hour.",
+          429,
+        );
+      const id = randomUUID();
+      const digest = hash(
+        JSON.stringify({
+          id,
+          companyId,
+          userId,
+          connectionId: connection.id,
+          sender: connection.email,
+          ...draft,
+        }),
       );
-    this.record(companyId, userId, "email.proposed", id);
-    return this.action(companyId, userId, id);
+      this.db
+        .prepare(
+          "INSERT INTO actions(id,companyId,userId,connectionId,sender,payload,digest,status,createdAt,expiresAt) VALUES(?,?,?,?,?,?,?,'pending',?,?)",
+        )
+        .run(
+          id,
+          companyId,
+          userId,
+          connection.id,
+          connection.email,
+          JSON.stringify(draft),
+          digest,
+          new Date().toISOString(),
+          Date.now() + 30 * 60 * 1000,
+        );
+      this.record(companyId, userId, "email.proposed", id);
+      return this.action(companyId, userId, id);
+    });
   }
   action(companyId: string, userId: string, id: string): EmailAction {
     this.member(companyId, userId);
@@ -520,18 +683,24 @@ export class TenantStore {
     return { ...rest, ...JSON.parse(String(payload)) } as EmailAction;
   }
   actions(companyId: string, userId: string): EmailAction[] {
-    this.member(companyId, userId);
-    this.db
-      .prepare(
-        "UPDATE actions SET status='uncertain',detail='Send process interrupted. Check Gmail Sent; Avatar will not resend automatically.' WHERE companyId=? AND userId=? AND status='sending' AND startedAt<?",
-      )
-      .run(companyId, userId, Date.now() - 120_000);
-    return this.db
-      .prepare(
-        "SELECT id FROM actions WHERE companyId=? AND userId=? ORDER BY createdAt DESC LIMIT 50",
-      )
-      .all(companyId, userId)
-      .map((row) => this.action(companyId, userId, String(row.id)));
+    return this.tx(() => {
+      this.member(companyId, userId);
+      const interrupted = this.db
+        .prepare(
+          "UPDATE actions SET status='uncertain',detail='Send process interrupted. Check Gmail Sent; Avatar will not resend automatically.' WHERE companyId=? AND userId=? AND status='sending' AND startedAt<? RETURNING id",
+        )
+        .all(companyId, userId, Date.now() - 120_000);
+      for (const row of interrupted)
+        this.record(companyId, userId, "email.uncertain", String(row.id), {
+          reason: "process_interrupted",
+        });
+      return this.db
+        .prepare(
+          "SELECT id FROM actions WHERE companyId=? AND userId=? ORDER BY createdAt DESC LIMIT 50",
+        )
+        .all(companyId, userId)
+        .map((row) => this.action(companyId, userId, String(row.id)));
+    });
   }
   claimSend(companyId: string, userId: string, id: string, digest: string) {
     return this.tx(() => {
@@ -564,16 +733,18 @@ export class TenantStore {
     });
   }
   reject(companyId: string, userId: string, id: string) {
-    this.requireContributor(companyId, userId);
-    if (
-      !this.db
-        .prepare(
-          "UPDATE actions SET status='rejected' WHERE companyId=? AND userId=? AND id=? AND status='pending'",
-        )
-        .run(companyId, userId, id).changes
-    )
-      throw new WorkspaceError("Action is not pending.", 409);
-    this.record(companyId, userId, "email.rejected", id);
+    this.tx(() => {
+      this.requireContributor(companyId, userId);
+      if (
+        !this.db
+          .prepare(
+            "UPDATE actions SET status='rejected' WHERE companyId=? AND userId=? AND id=? AND status='pending'",
+          )
+          .run(companyId, userId, id).changes
+      )
+        throw new WorkspaceError("Action is not pending.", 409);
+      this.record(companyId, userId, "email.rejected", id);
+    });
   }
   finishSend(
     companyId: string,
@@ -584,17 +755,19 @@ export class TenantStore {
     detail: string | null,
   ) {
     // Record the outcome even if membership was revoked while Google's response was in flight.
-    this.db
-      .prepare(
-        "UPDATE actions SET status=?,providerId=?,detail=? WHERE companyId=? AND userId=? AND id=? AND status IN ('sending','uncertain')",
-      )
-      .run(status, providerId, detail, companyId, userId, id);
-    this.record(companyId, userId, `email.${status}`, id);
+    this.tx(() => {
+      const result = this.db
+        .prepare(
+          "UPDATE actions SET status=?,providerId=?,detail=? WHERE companyId=? AND userId=? AND id=? AND status IN ('sending','uncertain') AND status<>?",
+        )
+        .run(status, providerId, detail, companyId, userId, id, status);
+      if (result.changes) this.record(companyId, userId, `email.${status}`, id);
+    });
   }
   private record(
     companyId: string,
     userId: string,
-    event: string,
+    event: AuditEvent,
     actionId: string | null = null,
     details: Record<string, string> | null = null,
   ) {
@@ -608,7 +781,7 @@ export class TenantStore {
         actionId,
         event,
         new Date().toISOString(),
-        details ? JSON.stringify(details) : null,
+        details ? JSON.stringify(safeAuditDetails(details)) : null,
       );
   }
 }

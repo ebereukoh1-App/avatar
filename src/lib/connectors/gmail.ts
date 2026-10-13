@@ -212,7 +212,11 @@ export class GmailClient {
       refresh_token?: string;
       expires_in: number;
     }>(response);
-    if (!updated.access_token || !Number.isFinite(updated.expires_in))
+    if (
+      !updated.access_token ||
+      !Number.isFinite(updated.expires_in) ||
+      updated.expires_in <= 0
+    )
       throw new WorkspaceError("Reconnect Gmail to renew access.", 409);
     this.store.updateTokens(this.companyId, this.userId, connectionId, {
       accessToken: updated.access_token,
@@ -242,6 +246,28 @@ export class GmailClient {
     return result;
   }
   async search(query: string) {
+    return this.auditedRead("gmail.search", () => this.searchMessages(query));
+  }
+  private async auditedRead<T>(
+    event: "gmail.search" | "gmail.read",
+    operation: () => Promise<T>,
+  ): Promise<T> {
+    const finish = this.store.beginAuditOperation(
+      this.companyId,
+      this.userId,
+      event,
+    );
+    let result: T;
+    try {
+      result = await operation();
+    } catch (error) {
+      finish("failed");
+      throw error;
+    }
+    finish("completed");
+    return result;
+  }
+  private async searchMessages(query: string) {
     const connection = this.connection();
     const result = await this.get<{ messages?: { id: string }[] }>(
       `messages?${new URLSearchParams({ maxResults: "5", q: query, fields: "messages(id)" })}`,
@@ -257,6 +283,15 @@ export class GmailClient {
     id: string,
     metadata = false,
     connectionId = this.connection().id,
+  ): Promise<GmailMessage> {
+    return this.auditedRead("gmail.read", () =>
+      this.readMessage(id, metadata, connectionId),
+    );
+  }
+  private async readMessage(
+    id: string,
+    metadata: boolean,
+    connectionId: string,
   ): Promise<GmailMessage> {
     if (!/^[a-zA-Z0-9_-]{1,100}$/.test(id))
       throw new WorkspaceError("Invalid Gmail message ID.");

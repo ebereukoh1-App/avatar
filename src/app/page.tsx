@@ -12,6 +12,7 @@ import { MemoryPanel } from "@/components/memory-panel";
 import { AccountGate, SignOut, goToCompanies } from "@/components/account-gate";
 import { GmailPanel } from "@/components/gmail-panel";
 import { TeamPanel } from "@/components/team-panel";
+import { AuditPanel } from "@/components/audit-panel";
 import { canManageTeam } from "@/lib/tenancy/roles";
 import type { CompanyWorkspace, Membership, Viewer } from "@/lib/tenancy/types";
 import {
@@ -26,7 +27,8 @@ import type {
   SavedMessage,
 } from "@/lib/workspace/types";
 
-type View = "chat" | "memory" | "company" | "gmail" | "approvals" | "team";
+type View =
+  "chat" | "memory" | "company" | "gmail" | "approvals" | "team" | "audit";
 type DisplayMessage = SavedMessage & { pending?: boolean };
 
 function selectConversationUrl(id: string | null) {
@@ -59,7 +61,10 @@ function AvatarWorkspace({
   const managesTeam = canManageTeam(role);
   const canUseGmail = role !== "viewer";
   const view =
-    (!managesTeam && (selectedView === "team" || selectedView === "company")) ||
+    (!managesTeam &&
+      (selectedView === "team" ||
+        selectedView === "company" ||
+        selectedView === "audit")) ||
     (!canUseGmail && (selectedView === "gmail" || selectedView === "approvals"))
       ? "chat"
       : selectedView;
@@ -326,6 +331,7 @@ function AvatarWorkspace({
       ? [
           { id: "team" as const, label: "Team", symbol: "♧" },
           { id: "company" as const, label: "Company details", symbol: "◎" },
+          { id: "audit" as const, label: "Audit history", symbol: "◷" },
         ]
       : []),
   ];
@@ -496,6 +502,13 @@ function AvatarWorkspace({
           ) : view === "gmail" || view === "approvals" ? (
             <div className="min-h-0 flex-1 overflow-y-auto px-5 md:px-10">
               <GmailPanel key={view} approvals={view === "approvals"} />
+            </div>
+          ) : view === "audit" ? (
+            <div className="min-h-0 flex-1 overflow-y-auto px-5 md:px-10">
+              <AuditPanel
+                key={`${company.companyId}:${role}`}
+                timezone={workspace.profile.timezone}
+              />
             </div>
           ) : view === "team" ? (
             <div className="min-h-0 flex-1 overflow-y-auto px-5 md:px-10">

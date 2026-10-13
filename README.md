@@ -78,8 +78,12 @@ demoting an admin also invalidates unused invitations they issued; redemption
 rechecks issuer authority. Older owner-issued Employee/Viewer codes remain valid
 until consumed, expired or invalidated. Invitations never alter an existing role.
 
-The local audit table records the acting user, target user, previous/new role and
-timestamp. An audit UI and production identity controls remain sprint work. The
+The **Audit history** screen is available to current owners and admins. It shows
+company/team/memory activity and only the signed-in person's own Gmail events,
+with category filters and 25-record pagination. Roles, safe references and
+timestamps are recorded without message/document contents or credentials.
+See the [local security review](docs/SECURITY-REVIEW.md) for coverage, outcome
+semantics and remaining release gates. Production identity controls remain work. The
 upgrade preserves existing members, encrypted connections, invitations and audit
 records; live local data is backed up privately before migration. Automated tests
 use isolated databases and fake mail tokens, not your business workspace.
@@ -272,9 +276,12 @@ migration; this version does not perform one.
   defense in depth, not a security boundary. Gmail uses independent server-side
   permissions and human approval checks. Inbound email never triggers actions
   automatically. Unknown send outcomes are blocked, not retried; see the Gmail guide.
-- Approval audit events are stored with company, actor, action, and timestamp.
-  The UI shows each employee's recent action statuses. It is not a tamper-proof
-  compliance log. Data retention/deletion, monitoring, and admin audit export remain future work.
+- Company/team and Gmail state changes commit with their audit events. Memory
+  changes and Gmail reads use paired intent/outcome records; an unmatched start
+  means the outcome is not recorded, not that retrying is safe. Owners/admins
+  have a permission-filtered audit viewer; employees retain their own action
+  statuses. This is not a tamper-proof compliance log. Retention, monitoring and
+  audit export remain work. See [security review](docs/SECURITY-REVIEW.md).
 
 ## Next build milestones
 

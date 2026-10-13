@@ -3,6 +3,7 @@ import type { WorkspaceStore } from "../workspace/store.ts";
 import type { CompanyProfile, MemorySource } from "../workspace/types.ts";
 import type { CompanyWorkspace } from "./types.ts";
 import type { KnowledgeStore } from "../knowledge/store.ts";
+import type { MemoryAuditEvent } from "./audit.ts";
 
 // Separate company memory databases and employee chat databases provide an
 // additional isolation boundary. Every operation still re-checks membership.
@@ -34,6 +35,19 @@ export class CompanyAccess {
   requireWrite() {
     this.registry.requireContributor(this.companyId, this.userId);
   }
+  private audit<T>(
+    event: MemoryAuditEvent,
+    operation: () => T,
+    details: Record<string, string> = {},
+  ) {
+    return this.registry.auditedMemory(
+      this.companyId,
+      this.userId,
+      event,
+      operation,
+      details,
+    );
+  }
   snapshot(): CompanyWorkspace {
     const role = this.check();
     return {
@@ -50,11 +64,17 @@ export class CompanyAccess {
   }
   saveNote(note: { title: string; content: string }, id?: string) {
     this.requireWrite();
-    return this.memory.saveNote(note, id);
+    return this.audit(
+      "memory.note_saved",
+      () => this.memory.saveNote(note, id),
+      id ? { noteId: id } : {},
+    );
   }
   deleteNote(id: string) {
     this.requireWrite();
-    this.memory.deleteNote(id);
+    this.audit("memory.note_removed", () => this.memory.deleteNote(id), {
+      noteId: id,
+    });
   }
   conversation(id: string) {
     this.check();
@@ -97,25 +117,41 @@ export class CompanyAccess {
     refreshId?: string,
   ) {
     this.requireWrite();
-    return this.knowledge.start(
-      { ...input, createdBy: this.userId },
-      refreshId,
+    return this.audit(
+      "memory.import_started",
+      () =>
+        this.knowledge.start({ ...input, createdBy: this.userId }, refreshId),
+      refreshId ? { sourceId: refreshId } : {},
     );
   }
   completeSource(...args: Parameters<KnowledgeStore["complete"]>) {
     this.requireWrite();
-    return this.knowledge.complete(...args);
+    return this.audit(
+      "memory.import_completed",
+      () => this.knowledge.complete(...args),
+      { sourceId: args[0] },
+    );
   }
   failSource(...args: Parameters<KnowledgeStore["fail"]>) {
     this.requireWrite();
-    return this.knowledge.fail(...args);
+    return this.audit(
+      "memory.import_failed",
+      () => this.knowledge.fail(...args),
+      { sourceId: args[0] },
+    );
   }
   enableSource(id: string, enabled: boolean) {
     this.requireWrite();
-    return this.knowledge.enable(id, enabled);
+    return this.audit(
+      enabled ? "memory.source_enabled" : "memory.source_paused",
+      () => this.knowledge.enable(id, enabled),
+      { sourceId: id },
+    );
   }
   deleteSource(id: string) {
     this.requireWrite();
-    this.knowledge.remove(id);
+    this.audit("memory.source_removed", () => this.knowledge.remove(id), {
+      sourceId: id,
+    });
   }
 }
