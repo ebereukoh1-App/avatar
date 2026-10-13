@@ -30,8 +30,42 @@ body {
 }
 
 button,
-textarea {
+textarea,
+input {
   font: inherit;
+}
+
+button:not(:disabled) {
+  cursor: pointer;
+}
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+:focus-visible {
+  outline: 2px solid #4e6845;
+  outline-offset: 3px;
+}
+
+@layer components {
+  .avatar-mark {
+    @apply grid size-9 place-items-center rounded-xl bg-[#171714] text-sm font-semibold text-white;
+  }
+  .eyebrow {
+    @apply text-[10px] font-semibold tracking-[0.16em] text-black/55 uppercase;
+  }
+  .field-label {
+    @apply mb-2 block text-sm font-medium;
+  }
+  .field {
+    @apply w-full rounded-xl border border-black/15 bg-[#fafaf7] px-3 py-2.5 text-sm leading-6 placeholder:text-black/40;
+  }
+  .primary-button {
+    @apply rounded-xl bg-[#171714] px-4 py-2.5 text-sm font-medium text-white transition hover:bg-black;
+  }
+  .secondary-button {
+    @apply rounded-lg border border-black/15 bg-white px-3 py-2 text-xs font-medium transition hover:bg-black/5;
+  }
 }
 
 button,

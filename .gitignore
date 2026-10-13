@@ -13,6 +13,9 @@
 # testing
 /coverage
 
+# Private local prototype data (never commit company memory or conversations)
+/.avatar-data/
+
 # next.js
 /.next/
 /out/

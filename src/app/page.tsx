@@ -1,404 +1,617 @@
 "use client";
 
 import {
-  type FormEvent,
-  type KeyboardEvent,
   useEffect,
   useRef,
   useState,
+  type FormEvent,
+  type KeyboardEvent,
 } from "react";
+import { CompanyForm } from "@/components/company-form";
+import { MemoryPanel } from "@/components/memory-panel";
+import { requestJson, responseError } from "@/lib/workspace/client";
+import type {
+  ChatEvent,
+  CompanyProfile,
+  Conversation,
+  SavedMessage,
+  WorkspaceSnapshot,
+} from "@/lib/workspace/types";
 
-const navigation = [
-  { label: "Home", symbol: "\u2302", active: true },
-  { label: "Company memory", symbol: "\u25c7" },
-  { label: "Workflows", symbol: "\u21c4" },
-  { label: "Connections", symbol: "\u2295" },
-  { label: "Activity", symbol: "\u25f4" },
-];
+type View = "chat" | "memory" | "company";
+type DisplayMessage = SavedMessage & { pending?: boolean };
 
-const suggestions = [
-  {
-    title: "Catch me up",
-    description: "Summarize what changed across the company today.",
-    prompt:
-      "Help me create a concise daily company update. Ask me for the information you need.",
-  },
-  {
-    title: "Find company knowledge",
-    description: "Ask across policies, conversations, files, and tools.",
-    prompt:
-      "I need to find something in our company knowledge. Ask me what I am looking for.",
-  },
-  {
-    title: "Run a workflow",
-    description: "Coordinate a task across connected business systems.",
-    prompt:
-      "Help me design a company workflow. Ask me about the outcome and systems involved.",
-  },
-];
-
-type ChatMessage = {
-  id: string;
-  role: "user" | "assistant";
-  content: string;
-  pending?: boolean;
-};
-
-function createMessageId() {
-  return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-}
-
-async function readError(response: Response) {
-  try {
-    const payload = (await response.json()) as { error?: unknown };
-
-    if (typeof payload.error === "string") {
-      return payload.error;
-    }
-  } catch {
-    // The fallback below covers non-JSON server errors.
-  }
-
-  return "Avatar could not complete that request.";
+function selectConversationUrl(id: string | null) {
+  const url = new URL(window.location.href);
+  if (id) url.searchParams.set("chat", id);
+  else url.searchParams.delete("chat");
+  window.history.replaceState(null, "", url);
 }
 
 export default function HomePage() {
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [workspace, setWorkspace] = useState<WorkspaceSnapshot | null>(null);
+  const [view, setView] = useState<View>("chat");
+  const [conversationId, setConversationId] = useState<string | null>(null);
+  const [messages, setMessages] = useState<DisplayMessage[]>([]);
   const [input, setInput] = useState("");
-  const [isSending, setIsSending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const conversationEndRef = useRef<HTMLDivElement>(null);
+  const [loading, setLoading] = useState(true);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState("");
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const textarea = useRef<HTMLTextAreaElement>(null);
+  const bottom = useRef<HTMLDivElement>(null);
+  const abort = useRef<AbortController | null>(null);
+  const busy = loading || sending;
 
   useEffect(() => {
-    conversationEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    let active = true;
+    async function load() {
+      try {
+        const data = await requestJson<WorkspaceSnapshot>("/api/workspace");
+        if (!active) return;
+        setWorkspace(data);
+        const id = new URL(window.location.href).searchParams.get("chat");
+        if (
+          id &&
+          data.conversations.some((conversation) => conversation.id === id)
+        ) {
+          const conversation = await requestJson<Conversation>(
+            `/api/conversations/${id}`,
+          );
+          if (active) {
+            setConversationId(id);
+            setMessages(conversation.messages);
+          }
+        } else if (id) selectConversationUrl(null);
+      } catch (error) {
+        if (active)
+          setError(
+            error instanceof Error
+              ? error.message
+              : "Could not load workspace.",
+          );
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+    void load();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    bottom.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages]);
 
-  async function sendMessage(messageText: string) {
-    const content = messageText.trim();
+  async function refresh() {
+    setWorkspace(await requestJson<WorkspaceSnapshot>("/api/workspace"));
+  }
 
-    if (!content || isSending) {
-      return;
+  async function openConversation(id: string) {
+    if (busy) return;
+    setLoading(true);
+    setError("");
+    try {
+      const conversation = await requestJson<Conversation>(
+        `/api/conversations/${id}`,
+      );
+      setConversationId(id);
+      setMessages(conversation.messages);
+      setInput("");
+      setView("chat");
+      setHistoryOpen(false);
+      selectConversationUrl(id);
+    } catch (error) {
+      setError(
+        error instanceof Error ? error.message : "Could not open conversation.",
+      );
+    } finally {
+      setLoading(false);
     }
+  }
 
-    const userMessage: ChatMessage = {
-      id: createMessageId(),
-      role: "user",
-      content,
-    };
-    const assistantMessageId = createMessageId();
-    const conversation = [...messages, userMessage];
-
-    setMessages([
-      ...conversation,
-      {
-        id: assistantMessageId,
-        role: "assistant",
-        content: "",
-        pending: true,
-      },
-    ]);
+  function newConversation() {
+    if (busy) return;
+    setMessages([]);
+    setConversationId(null);
     setInput("");
-    setError(null);
-    setIsSending(true);
+    setError("");
+    setView("chat");
+    setHistoryOpen(false);
+    selectConversationUrl(null);
+  }
 
+  async function saveCompany(profile: CompanyProfile) {
+    const data = await requestJson<WorkspaceSnapshot>(
+      "/api/workspace",
+      "PUT",
+      profile,
+    );
+    const firstSetup = !workspace?.profile;
+    setWorkspace(data);
+    if (firstSetup) setView("chat");
+  }
+
+  async function send(event?: FormEvent) {
+    event?.preventDefault();
+    const content = input.trim();
+    if (!content || busy || !workspace?.profile) return;
+    setSending(true);
+    setError("");
+    abort.current = new AbortController();
+    const pendingId = crypto.randomUUID();
+    let completed = false;
+    let started = false;
     try {
       const response = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          messages: conversation.map(({ role, content: messageContent }) => ({
-            role,
-            content: messageContent,
-          })),
-        }),
+        body: JSON.stringify({ conversationId, message: content }),
+        signal: abort.current.signal,
       });
-
-      if (!response.ok) {
-        throw new Error(await readError(response));
+      if (!response.ok) throw new Error(await responseError(response));
+      if (!response.body) throw new Error("Avatar returned an empty reply.");
+      function processLine(line: string) {
+        if (!line.trim()) return;
+        const event = JSON.parse(line) as ChatEvent;
+        if (event.type === "started") {
+          started = true;
+          setConversationId(event.conversationId);
+          selectConversationUrl(event.conversationId);
+          setInput("");
+          setMessages((current) => [
+            ...current,
+            event.userMessage,
+            {
+              id: pendingId,
+              role: "assistant",
+              content: "",
+              sources: event.sources,
+              pending: true,
+            },
+          ]);
+        } else if (event.type === "delta") {
+          setMessages((current) =>
+            current.map((message) =>
+              message.id === pendingId
+                ? { ...message, content: message.content + event.text }
+                : message,
+            ),
+          );
+        } else if (event.type === "completed") {
+          completed = true;
+          setMessages((current) =>
+            current.map((message) =>
+              message.id === pendingId ? event.message : message,
+            ),
+          );
+        } else if (event.type === "error") throw new Error(event.message);
       }
-
-      if (!response.body) {
-        throw new Error("Avatar returned an empty response.");
-      }
-
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
-      let assistantText = "";
-
-      while (true) {
-        const { done, value } = await reader.read();
-
-        if (done) {
-          assistantText += decoder.decode();
-          break;
+      let buffer = "";
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          buffer += done
+            ? decoder.decode()
+            : decoder.decode(value, { stream: true });
+          const lines = buffer.split("\n");
+          buffer = lines.pop() ?? "";
+          for (const line of lines) processLine(line);
+          if (done) {
+            if (buffer) processLine(buffer);
+            break;
+          }
         }
-
-        assistantText += decoder.decode(value, { stream: true });
-        const streamedText = assistantText;
-
-        setMessages((currentMessages) =>
-          currentMessages.map((message) =>
-            message.id === assistantMessageId
-              ? { ...message, content: streamedText }
-              : message,
-          ),
+      } finally {
+        reader.releaseLock();
+      }
+      if (!completed)
+        throw new Error(
+          "The reply was interrupted. Your question is saved; please try again.",
         );
-      }
-
-      if (!assistantText.trim()) {
-        throw new Error("Avatar returned an empty response.");
-      }
-
-      setMessages((currentMessages) =>
-        currentMessages.map((message) =>
-          message.id === assistantMessageId
-            ? { ...message, content: assistantText, pending: false }
-            : message,
-        ),
-      );
-    } catch (requestError) {
-      setMessages((currentMessages) =>
-        currentMessages.filter((message) => message.id !== assistantMessageId),
+    } catch (error) {
+      setMessages((current) =>
+        current.filter((message) => message.id !== pendingId),
       );
       setError(
-        requestError instanceof Error
-          ? requestError.message
-          : "Avatar could not complete that request.",
+        abort.current?.signal.aborted
+          ? "Reply stopped. Your question is saved if it reached Avatar."
+          : error instanceof Error
+            ? error.message
+            : "Could not send message.",
       );
+      if (started) setInput(content);
     } finally {
-      setIsSending(false);
-      textareaRef.current?.focus();
+      abort.current = null;
+      try {
+        await refresh();
+      } catch {
+        setError(
+          (current) =>
+            current ||
+            "Could not refresh conversation history. Reload to try again.",
+        );
+      }
+      setSending(false);
+      textarea.current?.focus();
     }
   }
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    void sendMessage(input);
-  }
-
-  function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.key === "Enter" && !event.shiftKey) {
+  function keyboard(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (
+      event.key === "Enter" &&
+      !event.shiftKey &&
+      !event.nativeEvent.isComposing
+    ) {
       event.preventDefault();
-      void sendMessage(input);
+      void send();
     }
   }
 
-  function chooseSuggestion(prompt: string) {
-    setInput(prompt);
-    setError(null);
-    textareaRef.current?.focus();
-  }
+  const navigation: { id: View; label: string; symbol: string }[] = [
+    { id: "chat", label: "Chat", symbol: "⌂" },
+    { id: "memory", label: "Company memory", symbol: "◇" },
+    { id: "company", label: "Company details", symbol: "◎" },
+  ];
+  const history = (
+    <div className="space-y-1">
+      {workspace?.conversations.map((conversation) => (
+        <button
+          key={conversation.id}
+          type="button"
+          disabled={busy}
+          onClick={() => void openConversation(conversation.id)}
+          className={`block w-full truncate rounded-lg px-3 py-2 text-left text-xs hover:bg-white/70 ${conversationId === conversation.id ? "bg-white font-medium" : "text-black/65"}`}
+          title={conversation.title}
+        >
+          {conversation.title}
+        </button>
+      ))}
+      {!workspace?.conversations.length && (
+        <p className="px-3 text-xs leading-5 text-black/50">
+          Your conversations will appear here.
+        </p>
+      )}
+    </div>
+  );
 
   return (
-    <main className="min-h-screen bg-[#f4f4f0] text-[#171714]">
-      <div className="mx-auto flex h-screen max-w-[1600px] overflow-hidden">
-        <aside className="hidden w-72 shrink-0 border-r border-black/8 bg-[#edede7] p-5 lg:flex lg:flex-col">
+    <main className="h-dvh min-h-[480px] bg-[#f4f4f0] text-[#171714]">
+      <div className="mx-auto flex h-full max-w-[1600px] overflow-hidden">
+        <aside className="hidden w-64 shrink-0 flex-col border-r border-black/8 bg-[#edede7] p-5 lg:flex">
           <div className="flex items-center gap-3 px-2">
-            <div className="grid size-9 place-items-center rounded-xl bg-[#171714] text-sm font-semibold text-white">
-              A
-            </div>
+            <div className="avatar-mark">A</div>
             <div>
               <p className="font-semibold tracking-tight">Avatar</p>
-              <p className="text-xs text-black/45">Company intelligence</p>
+              <p className="text-xs text-black/55">Company intelligence</p>
             </div>
           </div>
-
           <button
-            className="mt-7 flex w-full items-center justify-center gap-2 rounded-xl bg-[#171714] px-4 py-3 text-sm font-medium text-white transition hover:bg-black"
-            onClick={() => {
-              setMessages([]);
-              setInput("");
-              setError(null);
-            }}
             type="button"
+            className="primary-button mt-7 w-full"
+            onClick={newConversation}
+            disabled={busy || !workspace?.profile}
           >
-            <span aria-hidden="true">+</span>
-            New conversation
+            + New conversation
           </button>
-
-          <nav aria-label="Primary" className="mt-7 space-y-1">
+          <nav aria-label="Primary" className="mt-6 space-y-1">
             {navigation.map((item) => (
               <button
-                className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm transition ${
-                  item.active
-                    ? "bg-white font-medium shadow-sm"
-                    : "text-black/58 hover:bg-white/60 hover:text-black"
-                }`}
-                key={item.label}
-                type="button"
+                key={item.id}
+                disabled={busy || !workspace?.profile}
+                aria-current={view === item.id ? "page" : undefined}
+                onClick={() => {
+                  setView(item.id);
+                  setError("");
+                }}
+                className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm ${view === item.id ? "bg-white font-medium shadow-sm" : "text-black/65 hover:bg-white/50"}`}
               >
-                <span aria-hidden="true" className="w-5 text-center text-base">
-                  {item.symbol}
-                </span>
+                <span aria-hidden="true">{item.symbol}</span>
                 {item.label}
               </button>
             ))}
           </nav>
-
-          <div className="mt-auto rounded-xl border border-black/8 bg-white/65 p-4">
-            <div className="flex items-center gap-2">
-              <span className="size-2 rounded-full bg-emerald-500" />
-              <p className="text-xs font-medium">Chat foundation ready</p>
-            </div>
-            <p className="mt-2 text-xs leading-5 text-black/48">
-              Company memory, connectors, and actions are not connected yet.
+          <div className="mt-6 flex items-center justify-between px-3">
+            <p className="eyebrow">Conversations</p>
+            <span className="text-xs text-black/50">
+              {workspace?.conversations.length ?? 0}
+            </span>
+          </div>
+          <div className="mt-3 min-h-0 flex-1 overflow-y-auto">{history}</div>
+          <div className="mt-5 rounded-xl border border-black/8 bg-white/65 p-3">
+            <p className="text-xs font-medium">
+              Local prototype · Internal only
+            </p>
+            <p className="mt-1 text-[11px] leading-5 text-black/60">
+              Saved on this Mac. Employee sign-in, connectors, actions, and
+              customer channels are next.
             </p>
           </div>
         </aside>
-
         <section className="flex min-w-0 flex-1 flex-col">
-          <header className="flex h-16 shrink-0 items-center justify-between border-b border-black/8 bg-white/55 px-5 backdrop-blur md:px-8">
-            <div className="flex items-center gap-3">
-              <div className="grid size-8 place-items-center rounded-lg bg-[#171714] text-xs font-semibold text-white lg:hidden">
-                A
-              </div>
-              <div>
-                <p className="text-sm font-medium">Company workspace</p>
-                <p className="text-xs text-black/42">Internal</p>
-              </div>
+          <header className="flex min-h-16 shrink-0 items-center justify-between gap-3 border-b border-black/8 bg-white/55 px-4 md:px-8">
+            <div className="min-w-0">
+              <p className="truncate text-sm font-medium">
+                {workspace?.profile?.name ?? "Avatar workspace"}
+              </p>
+              <p className="text-[11px] text-black/55">
+                Internal · Local development
+              </p>
             </div>
-            <div className="flex items-center gap-3">
-              <span className="hidden rounded-full border border-black/10 bg-white px-3 py-1.5 text-xs text-black/55 sm:inline-flex">
-                0 tools connected
+            <div className="flex shrink-0 items-center gap-3">
+              <span className="hidden rounded-full border border-black/10 px-3 py-1.5 text-xs text-black/60 sm:block">
+                {workspace?.notes.length ?? 0} memory notes · 0 tools connected
               </span>
-              <div className="grid size-8 place-items-center rounded-full bg-[#dbd9cf] text-xs font-semibold">
-                EU
-              </div>
+              <button
+                type="button"
+                className="secondary-button lg:hidden"
+                disabled={busy || !workspace?.profile}
+                onClick={newConversation}
+              >
+                + New
+              </button>
             </div>
           </header>
-
-          <div className="flex min-h-0 flex-1 flex-col px-5 md:px-10">
-            <div className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col">
-              <div className="min-h-0 flex-1 overflow-y-auto py-8 md:py-12">
-                {messages.length === 0 ? (
-                  <div className="flex min-h-full flex-col justify-center">
-                    <div className="mb-9 text-center">
-                      <div className="mx-auto mb-5 grid size-12 place-items-center rounded-2xl bg-[#171714] text-lg font-semibold text-white shadow-lg shadow-black/10">
-                        A
-                      </div>
-                      <h1 className="text-3xl font-semibold tracking-[-0.04em] md:text-4xl">
-                        What should Avatar handle?
-                      </h1>
-                      <p className="mx-auto mt-3 max-w-xl text-sm leading-6 text-black/52 md:text-base">
-                        One shared company assistant for knowledge,
-                        coordination, and action across every connected tool.
-                      </p>
-                    </div>
-
-                    <div className="grid gap-3 md:grid-cols-3">
-                      {suggestions.map((suggestion) => (
-                        <button
-                          className="rounded-2xl border border-black/8 bg-white/75 p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-black/16 hover:bg-white hover:shadow-md"
-                          key={suggestion.title}
-                          onClick={() => chooseSuggestion(suggestion.prompt)}
-                          type="button"
-                        >
-                          <span className="text-sm font-medium">
-                            {suggestion.title}
-                          </span>
-                          <span className="mt-1.5 block text-xs leading-5 text-black/48">
-                            {suggestion.description}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                ) : (
-                  <div className="space-y-6">
-                    {messages.map((message) => (
-                      <div
-                        className={`flex gap-3 ${
-                          message.role === "user"
-                            ? "justify-end"
-                            : "justify-start"
-                        }`}
-                        key={message.id}
-                      >
-                        {message.role === "assistant" && (
-                          <div className="grid size-8 shrink-0 place-items-center rounded-lg bg-[#171714] text-xs font-semibold text-white">
-                            A
-                          </div>
-                        )}
-                        <div
-                          className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm leading-6 whitespace-pre-wrap md:max-w-[75%] ${
-                            message.role === "user"
-                              ? "bg-[#171714] text-white"
-                              : "border border-black/8 bg-white text-black/78 shadow-sm"
-                          }`}
-                        >
-                          {message.content || (
-                            <span
-                              aria-label="Avatar is responding"
-                              className="inline-flex gap-1"
-                            >
-                              <span className="size-1.5 animate-pulse rounded-full bg-black/35" />
-                              <span className="size-1.5 animate-pulse rounded-full bg-black/35 [animation-delay:150ms]" />
-                              <span className="size-1.5 animate-pulse rounded-full bg-black/35 [animation-delay:300ms]" />
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    ))}
-                    <div ref={conversationEndRef} />
-                  </div>
-                )}
-              </div>
-
-              <div className="shrink-0 bg-[#f4f4f0] pt-3 pb-5 md:pb-7">
-                {error && (
-                  <div
-                    className="mb-3 rounded-xl border border-amber-700/15 bg-amber-50 px-4 py-3 text-xs leading-5 text-amber-900"
-                    role="alert"
-                  >
-                    {error}
-                  </div>
-                )}
-
-                <form
-                  className="rounded-2xl border border-black/10 bg-white p-3 shadow-[0_12px_40px_rgba(0,0,0,0.06)]"
-                  onSubmit={handleSubmit}
+          <nav
+            aria-label="Mobile navigation"
+            className="flex shrink-0 flex-wrap gap-1 border-b border-black/8 px-2 py-2 lg:hidden"
+          >
+            {navigation.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                disabled={busy || !workspace?.profile}
+                onClick={() => {
+                  setView(item.id);
+                  setHistoryOpen(false);
+                }}
+                className={`rounded-lg px-2.5 py-2 text-xs ${view === item.id ? "bg-white font-medium" : "text-black/60"}`}
+              >
+                {item.label}
+              </button>
+            ))}
+            <button
+              type="button"
+              className="rounded-lg px-2.5 py-2 text-xs"
+              aria-expanded={historyOpen}
+              onClick={() => setHistoryOpen(!historyOpen)}
+              disabled={busy}
+            >
+              History
+            </button>
+          </nav>
+          {historyOpen && (
+            <div className="max-h-52 shrink-0 overflow-y-auto border-b border-black/10 bg-[#edede7] p-3 lg:hidden">
+              {history}
+            </div>
+          )}
+          {error && (
+            <div
+              role="alert"
+              className="mx-4 mt-3 rounded-xl border border-amber-700/15 bg-amber-50 px-4 py-3 text-xs leading-5 text-amber-900"
+            >
+              {error}
+              {!workspace && (
+                <button
+                  onClick={() => window.location.reload()}
+                  className="ml-2 font-semibold underline"
                 >
-                  <label className="sr-only" htmlFor="message">
-                    Message Avatar
-                  </label>
-                  <textarea
-                    className="min-h-20 w-full resize-none bg-transparent px-2 py-2 text-sm outline-none placeholder:text-black/34 disabled:cursor-not-allowed"
-                    disabled={isSending}
-                    id="message"
-                    maxLength={8_000}
-                    name="message"
-                    onChange={(event) => setInput(event.target.value)}
-                    onKeyDown={handleKeyDown}
-                    placeholder="Ask Avatar anything about your company..."
-                    ref={textareaRef}
-                    rows={3}
-                    value={input}
-                  />
-                  <div className="flex items-center justify-between border-t border-black/6 pt-3">
-                    <button
-                      className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-black/52 transition hover:bg-black/5 hover:text-black"
-                      type="button"
-                    >
-                      + Add context
-                    </button>
-                    <button
-                      aria-label="Send message"
-                      className="grid size-8 place-items-center rounded-lg bg-[#171714] text-sm text-white transition hover:bg-black disabled:cursor-not-allowed disabled:bg-black/25"
-                      disabled={!input.trim() || isSending}
-                      type="submit"
-                    >
-                      <span aria-hidden="true">{isSending ? "…" : "↑"}</span>
-                    </button>
-                  </div>
-                </form>
-                <p className="mt-3 text-center text-[11px] text-black/38">
-                  Avatar will ask for approval before taking sensitive actions.
-                  Press Enter to send and Shift+Enter for a new line.
-                </p>
+                  Reload workspace
+                </button>
+              )}
+            </div>
+          )}
+          {loading && !workspace ? (
+            <div
+              role="status"
+              className="grid flex-1 place-items-center text-sm text-black/60"
+            >
+              Opening your workspace…
+            </div>
+          ) : !workspace ? (
+            <div className="p-8 text-sm text-black/60">
+              Your workspace is unavailable. Check that Avatar is running
+              locally.
+            </div>
+          ) : !workspace.profile || view === "company" ? (
+            <div className="min-h-0 flex-1 overflow-y-auto px-5 md:px-10">
+              <CompanyForm
+                key={workspace.profile ? "existing" : "new"}
+                profile={workspace.profile}
+                onSave={saveCompany}
+              />
+            </div>
+          ) : view === "memory" ? (
+            <div className="min-h-0 flex-1 overflow-y-auto px-5 md:px-10">
+              <MemoryPanel notes={workspace.notes} onRefresh={refresh} />
+            </div>
+          ) : (
+            <div className="flex min-h-0 flex-1 flex-col px-4 md:px-10">
+              <div className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col">
+                <div
+                  className="min-h-0 flex-1 overflow-y-auto py-7 md:py-10"
+                  aria-busy={sending || loading}
+                >
+                  {messages.length === 0 ? (
+                    <div className="flex min-h-full flex-col justify-center">
+                      <div className="mb-8 text-center">
+                        <div className="avatar-mark mx-auto mb-5 size-12 text-lg shadow-lg shadow-black/10">
+                          A
+                        </div>
+                        <p className="eyebrow">Your company, in context</p>
+                        <h1 className="mt-3 text-3xl font-semibold tracking-[-0.04em] md:text-4xl">
+                          What should Avatar handle?
+                        </h1>
+                        <p className="mx-auto mt-3 max-w-lg text-sm leading-6 text-black/60">
+                          A place to think, find company knowledge, and prepare
+                          the next step. Start with a conversation.
+                        </p>
+                      </div>
+                      {!workspace.notes.length && (
+                        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-black/10 bg-[#e8ece3] p-4">
+                          <p className="max-w-sm text-xs leading-5">
+                            Give Avatar its first memory—a team routine, policy,
+                            or useful company fact.
+                          </p>
+                          <button
+                            type="button"
+                            className="text-xs font-semibold underline"
+                            onClick={() => setView("memory")}
+                          >
+                            Add company memory →
+                          </button>
+                        </div>
+                      )}
+                      <div className="grid gap-3 sm:grid-cols-3">
+                        {[
+                          {
+                            title: "Find company knowledge",
+                            description:
+                              "Ask a question using your saved notes.",
+                            prompt:
+                              "Help me find a company policy. Ask me what I am looking for.",
+                          },
+                          {
+                            title: "Think through a task",
+                            description: "Turn an idea into a practical plan.",
+                            prompt:
+                              "Help me plan a task for our company. Ask me about the outcome first.",
+                          },
+                          {
+                            title: "Draft an update",
+                            description: "Prepare a message for your team.",
+                            prompt:
+                              "Help me draft a team update. Ask me what has changed and who it is for.",
+                          },
+                        ].map((suggestion) => (
+                          <button
+                            key={suggestion.title}
+                            type="button"
+                            className="rounded-2xl border border-black/8 bg-white/75 p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:bg-white"
+                            onClick={() => {
+                              setInput(suggestion.prompt);
+                              textarea.current?.focus();
+                            }}
+                          >
+                            <span className="text-sm font-medium">
+                              {suggestion.title}
+                            </span>
+                            <span className="mt-2 block text-xs leading-5 text-black/55">
+                              {suggestion.description}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-6">
+                      {messages.map((message) => (
+                        <div
+                          key={message.id}
+                          className={`flex gap-3 ${message.role === "user" ? "justify-end" : "justify-start"}`}
+                        >
+                          {message.role === "assistant" && (
+                            <div
+                              className="avatar-mark size-8 shrink-0 rounded-lg text-xs"
+                              aria-hidden="true"
+                            >
+                              A
+                            </div>
+                          )}
+                          <div
+                            className={`max-w-[85%] min-w-0 rounded-2xl px-4 py-3 text-sm leading-6 md:max-w-[80%] ${message.role === "user" ? "bg-[#171714] text-white" : "border border-black/8 bg-white text-black/80 shadow-sm"}`}
+                          >
+                            <p className="break-words whitespace-pre-wrap">
+                              {message.content || (
+                                <span
+                                  role="status"
+                                  className="animate-pulse text-black/55"
+                                >
+                                  Reading and thinking…
+                                </span>
+                              )}
+                            </p>
+                            {message.sources.length > 0 && (
+                              <div className="mt-3 border-t border-black/10 pt-2">
+                                <p className="text-[10px] font-medium tracking-wide text-black/50 uppercase">
+                                  Memory supplied for this reply
+                                </p>
+                                <ol className="mt-1 space-y-1 text-xs text-black/60">
+                                  {message.sources.map((source, index) => (
+                                    <li key={source.id}>
+                                      [{index + 1}] {source.title}
+                                    </li>
+                                  ))}
+                                </ol>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                      <div ref={bottom} />
+                    </div>
+                  )}
+                </div>
+                <div className="shrink-0 pt-3 pb-4 md:pb-6">
+                  <form
+                    onSubmit={(event) => void send(event)}
+                    className="rounded-2xl border border-black/10 bg-white p-3 shadow-[0_12px_40px_rgba(0,0,0,0.06)]"
+                  >
+                    <label className="sr-only" htmlFor="message">
+                      Message Avatar
+                    </label>
+                    <textarea
+                      id="message"
+                      className="min-h-20 w-full resize-none bg-transparent px-2 py-2 text-sm outline-none placeholder:text-black/45"
+                      ref={textarea}
+                      value={input}
+                      onChange={(event) => setInput(event.target.value)}
+                      onKeyDown={keyboard}
+                      disabled={busy}
+                      maxLength={8000}
+                      rows={3}
+                      placeholder="Ask Avatar about your company…"
+                    />
+                    <div className="flex items-center justify-between border-t border-black/6 pt-3">
+                      <button
+                        type="button"
+                        className="rounded-lg px-2 py-1.5 text-xs text-black/60 hover:bg-black/5"
+                        onClick={() => setView("memory")}
+                        disabled={busy}
+                      >
+                        ◇ Company memory
+                      </button>
+                      {sending ? (
+                        <button
+                          type="button"
+                          className="secondary-button"
+                          onClick={() => abort.current?.abort()}
+                        >
+                          Stop reply
+                        </button>
+                      ) : (
+                        <button
+                          type="submit"
+                          aria-label="Send message"
+                          className="grid size-9 place-items-center rounded-lg bg-[#171714] text-white disabled:bg-black/25"
+                          disabled={!input.trim() || busy}
+                        >
+                          ↑
+                        </button>
+                      )}
+                    </div>
+                  </form>
+                  <p className="mt-3 text-center text-[11px] leading-4 text-black/50">
+                    Chats are saved on this Mac. No tools or actions connected
+                    yet. Verify important answers.
+                  </p>
+                </div>
               </div>
             </div>
-          </div>
+          )}
         </section>
       </div>
     </main>

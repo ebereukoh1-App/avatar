@@ -2,142 +2,84 @@ import {
   AvatarModelError,
   getAvatarModelStatus,
   streamAvatarReply,
-  type AvatarMessage,
 } from "@/lib/ai/avatar-model-gateway";
+import {
+  json,
+  localRoute,
+  readJson,
+  requireLocalWorkspace,
+} from "@/lib/workspace/http";
+import { boundedHistory, retrieveNotes } from "@/lib/workspace/retrieval";
+import { workspaceStore } from "@/lib/workspace/server";
+import type { ChatEvent } from "@/lib/workspace/types";
+import { parseChat, WorkspaceError } from "@/lib/workspace/validation";
 
-const MAX_MESSAGES = 24;
-const MAX_MESSAGE_CHARACTERS = 8_000;
-const MAX_CONVERSATION_CHARACTERS = 50_000;
-
-function parseMessages(value: unknown): AvatarMessage[] | null {
-  if (
-    !Array.isArray(value) ||
-    value.length === 0 ||
-    value.length > MAX_MESSAGES
-  ) {
-    return null;
-  }
-
-  const messages: AvatarMessage[] = [];
-  let totalCharacters = 0;
-
-  for (const item of value) {
-    if (typeof item !== "object" || item === null) {
-      return null;
-    }
-
-    const role = "role" in item ? item.role : undefined;
-    const content = "content" in item ? item.content : undefined;
-
-    if (
-      (role !== "user" && role !== "assistant") ||
-      typeof content !== "string"
-    ) {
-      return null;
-    }
-
-    const trimmedContent = content.trim();
-
-    if (
-      trimmedContent.length === 0 ||
-      trimmedContent.length > MAX_MESSAGE_CHARACTERS
-    ) {
-      return null;
-    }
-
-    totalCharacters += trimmedContent.length;
-
-    if (totalCharacters > MAX_CONVERSATION_CHARACTERS) {
-      return null;
-    }
-
-    messages.push({ role, content: trimmedContent });
-  }
-
-  if (messages.at(-1)?.role !== "user") {
-    return null;
-  }
-
-  return messages;
-}
-
-function errorResponse(message: string, status: number) {
-  return Response.json({ error: message }, { status });
-}
-
-function modelErrorResponse(error: AvatarModelError) {
-  const statusByCode: Record<AvatarModelError["code"], number> = {
-    not_configured: 503,
-    authentication: 503,
-    rate_limit: 429,
-    timeout: 504,
-    request_rejected: 502,
-    upstream: 502,
-  };
-
-  return errorResponse(error.message, statusByCode[error.code]);
-}
-
-export function GET() {
-  return Response.json(getAvatarModelStatus(), {
-    headers: { "Cache-Control": "no-store" },
-  });
+export function GET(request: Request) {
+  return localRoute(request, getAvatarModelStatus);
 }
 
 export async function POST(request: Request) {
-  const contentLength = Number(request.headers.get("content-length") ?? 0);
-
-  if (contentLength > 100_000) {
-    return errorResponse("The conversation is too large.", 413);
-  }
-
-  if (
-    process.env.NODE_ENV === "production" &&
-    process.env.AVATAR_ENABLE_UNAUTHENTICATED_CHAT !== "true"
-  ) {
-    return errorResponse(
-      "Chat is disabled until company authentication is configured.",
-      403,
-    );
-  }
-
-  let payload: unknown;
-
   try {
-    payload = await request.json();
-  } catch {
-    return errorResponse("The request body must be valid JSON.", 400);
-  }
-
-  const messages = parseMessages(
-    typeof payload === "object" && payload !== null && "messages" in payload
-      ? payload.messages
-      : undefined,
-  );
-
-  if (!messages) {
-    return errorResponse("The conversation format is invalid.", 400);
-  }
-
-  try {
-    const stream = streamAvatarReply(messages, request.signal);
-    const firstEvent = await stream.next();
-
-    if (firstEvent.done) {
-      throw new AvatarModelError(
-        "upstream",
-        "Avatar returned an empty model response.",
+    requireLocalWorkspace(request);
+    const { message, conversationId } = parseChat(await readJson(request));
+    if (!getAvatarModelStatus().configured)
+      return json(
+        { error: "Avatar's personal OpenAI connection is not configured." },
+        503,
       );
-    }
-
+    const store = workspaceStore();
+    const turn = store.beginTurn(message, conversationId);
+    const snapshot = store.snapshot();
+    const history = boundedHistory(turn.messages);
+    const query = history
+      .filter((item) => item.role === "user")
+      .slice(-2)
+      .map((item) => item.content)
+      .join("\n");
+    const notes = retrieveNotes(snapshot.notes, query);
+    const sources = notes.map(({ id, title, updatedAt }) => ({
+      id,
+      title,
+      updatedAt,
+    }));
+    const abort = new AbortController();
+    const signal = AbortSignal.any([
+      request.signal,
+      abort.signal,
+      AbortSignal.timeout(55_000),
+    ]);
     const encoder = new TextEncoder();
     const body = new ReadableStream<Uint8Array>({
       async start(controller) {
+        let disconnected = false;
+        function emit(event: ChatEvent) {
+          if (!disconnected) {
+            try {
+              controller.enqueue(encoder.encode(JSON.stringify(event) + "\n"));
+            } catch {
+              disconnected = true;
+              abort.abort();
+            }
+          }
+        }
+        emit({
+          type: "started",
+          conversationId: turn.conversationId,
+          userMessage: turn.userMessage,
+          sources,
+        });
         try {
-          function processEvent(event: typeof firstEvent.value) {
+          let content = "";
+          let completed = false;
+          for await (const event of streamAvatarReply(history, signal, {
+            profile: snapshot.profile,
+            notes,
+          })) {
             if (event.type === "text-delta") {
-              controller.enqueue(encoder.encode(event.delta));
+              content += event.delta;
+              emit({ type: "delta", text: event.delta });
             } else {
+              completed = true;
               console.info("Avatar model request completed", {
                 model: event.model,
                 responseId: event.responseId,
@@ -145,38 +87,55 @@ export async function POST(request: Request) {
               });
             }
           }
-
-          processEvent(firstEvent.value);
-
-          for await (const event of stream) {
-            processEvent(event);
-          }
-
-          controller.close();
+          if (!completed || !content.trim() || signal.aborted)
+            throw new Error("Incomplete reply");
+          const saved = store.finishTurn(
+            turn.conversationId,
+            turn.lease,
+            content,
+            sources,
+          );
+          emit({ type: "completed", message: saved });
         } catch (error) {
-          controller.error(error);
+          store.failTurn(turn.conversationId, turn.lease);
+          console.error("Avatar model request failed", {
+            name: error instanceof Error ? error.name : "UnknownError",
+            code: error instanceof AvatarModelError ? error.code : undefined,
+          });
+          emit({
+            type: "error",
+            message:
+              error instanceof AvatarModelError
+                ? error.message
+                : "The reply was interrupted. Your question is saved; please try again.",
+          });
+        } finally {
+          if (!disconnected) {
+            try {
+              controller.close();
+            } catch {
+              /* Reader already closed. */
+            }
+          }
         }
       },
+      cancel() {
+        abort.abort();
+      },
     });
-
     return new Response(body, {
       headers: {
+        "Content-Type": "application/x-ndjson; charset=utf-8",
         "Cache-Control": "no-store",
-        "Content-Type": "text/plain; charset=utf-8",
         "X-Content-Type-Options": "nosniff",
       },
     });
   } catch (error) {
-    console.error("Avatar model request failed", {
-      name: error instanceof Error ? error.name : "UnknownError",
-      code: error instanceof AvatarModelError ? error.code : undefined,
-    });
-
-    return error instanceof AvatarModelError
-      ? modelErrorResponse(error)
-      : errorResponse(
-          "Avatar could not reach the model. Please try again.",
-          502,
-        );
+    if (error instanceof WorkspaceError)
+      return json({ error: error.message }, error.status);
+    return json(
+      { error: "Avatar could not start this conversation. Please try again." },
+      500,
+    );
   }
 }
