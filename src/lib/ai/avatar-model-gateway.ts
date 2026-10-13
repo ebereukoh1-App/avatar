@@ -59,7 +59,11 @@ export class AvatarModelError extends Error {
 
 export function getAvatarModelStatus() {
   return {
-    configured: Boolean(process.env.OPENAI_API_KEY?.trim()),
+    configured: Boolean(
+      process.env.OPENAI_API_KEY?.trim() &&
+      process.env.AVATAR_OPENAI_ORG_ID?.trim() &&
+      process.env.AVATAR_OPENAI_PROJECT_ID?.trim(),
+    ),
     model: process.env.OPENAI_MODEL?.trim() || DEFAULT_MODEL,
     provider: "openai" as const,
   };
@@ -115,6 +119,8 @@ export async function* streamAvatarReply(
 ): AsyncGenerator<AvatarModelEvent> {
   const { model } = getAvatarModelStatus();
   const apiKey = process.env.OPENAI_API_KEY?.trim();
+  const organization = process.env.AVATAR_OPENAI_ORG_ID?.trim();
+  const project = process.env.AVATAR_OPENAI_PROJECT_ID?.trim();
 
   if (!apiKey) {
     throw new AvatarModelError(
@@ -123,8 +129,18 @@ export async function* streamAvatarReply(
     );
   }
 
+  if (!organization || !project) {
+    throw new AvatarModelError(
+      "not_configured",
+      "Avatar is paused until its personal OpenAI organization and project are configured. Set AVATAR_OPENAI_ORG_ID and AVATAR_OPENAI_PROJECT_ID in .env.local.",
+    );
+  }
+
   const client = new OpenAI({
     apiKey,
+    organization,
+    project,
+    baseURL: "https://api.openai.com/v1",
     maxRetries: 2,
     timeout: REQUEST_TIMEOUT_MS,
   });

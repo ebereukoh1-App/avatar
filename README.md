@@ -5,6 +5,9 @@ employees one conversational interface for company knowledge, coordination,
 and approved actions across connected tools, while keeping internal and
 customer-facing conversations safely separated.
 
+Avatar is an independent personal project, not a Noodle Seed project. Use the
+founder's personal Chrome profile for its OpenAI setup, never the work profile.
+
 This repository contains the Day 1 application foundation and Avatar's first
 working chat vertical slice. It does not yet contain production authentication,
 connectors, persistent memory, or agent actions.
@@ -68,9 +71,26 @@ Then set the secret locally:
 ```text
 OPENAI_API_KEY=your_key_here
 OPENAI_MODEL=gpt-6-luna
+AVATAR_OPENAI_ORG_ID=your_avatar_organization_id
+AVATAR_OPENAI_PROJECT_ID=your_avatar_project_id
 ```
 
 The API key is read only by the server route and is never sent to the browser.
+Both Avatar-specific organization and project IDs are required. The server sends
+them explicitly with every request instead of inheriting generic OpenAI
+organization/project settings from another application. An API key must have
+access to the selected organization and project; changing IDs does not transfer
+keys or credits. The API origin is fixed to OpenAI's official endpoint.
+
+Use clear dashboard labels: `Avatar Personal` for the organization,
+`avatar-development` for the project, and `Avatar Local Development` for the key.
+These are the intended labels, not evidence that cloud setup has been completed.
+Before adding credits, verify the OpenAI login email and organization ID. Before
+enabling requests, verify the key belongs to that organization's Avatar project.
+Keep actual account IDs and keys in the ignored `.env.local`, not in this README.
+The `/api/chat` status endpoint reports configuration presence only; it does not
+verify the account's identity, available credits, or a successful live connection.
+
 Production chat stays disabled until authentication is implemented unless
 `AVATAR_ENABLE_UNAUTHENTICATED_CHAT` is deliberately set to `true`.
 
