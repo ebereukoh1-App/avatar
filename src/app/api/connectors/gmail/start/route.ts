@@ -6,6 +6,7 @@ export function POST(request: Request) {
   return protectedRoute(
     request,
     ({ registry, companyId, viewer, sessionId }) => {
+      registry.requireContributor(companyId, viewer.id);
       const config = googleConfig();
       const verifier = randomBytes(32).toString("base64url");
       const state = registry.createOAuthState(

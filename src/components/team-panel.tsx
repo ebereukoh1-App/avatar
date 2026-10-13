@@ -2,11 +2,12 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import { requestJson } from "@/lib/workspace/client";
-import type { MemberInfo } from "@/lib/tenancy/types";
+import type { InviteRole, MemberInfo } from "@/lib/tenancy/types";
 
 export function TeamPanel() {
   const [members, setMembers] = useState<MemberInfo[]>([]);
   const [email, setEmail] = useState("");
+  const [role, setRole] = useState<InviteRole>("employee");
   const [token, setToken] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -24,7 +25,7 @@ export function TeamPanel() {
       const result = await requestJson<{ token: string }>(
         "/api/members",
         "POST",
-        { email },
+        { email, role },
       );
       setToken(result.token);
     } catch (e) {
@@ -42,6 +43,24 @@ export function TeamPanel() {
         approvals are private. Only you can invite and remove employees or edit
         company details.
       </p>
+      <div
+        className="mt-5 grid gap-3 text-xs leading-5 sm:grid-cols-3"
+        aria-label="Company roles"
+      >
+        <p className="rounded-xl bg-white p-4">
+          <strong className="block text-sm">Owner</strong>Manages the team and
+          company details, edits memory and approves their own actions.
+        </p>
+        <p className="rounded-xl bg-white p-4">
+          <strong className="block text-sm">Employee</strong>Uses and edits
+          shared memory, connects their Gmail and approves their own actions.
+        </p>
+        <p className="rounded-xl bg-white p-4">
+          <strong className="block text-sm">Viewer</strong>Reads company memory
+          and chats privately. Cannot change memory, connect Gmail or approve
+          actions.
+        </p>
+      </div>
       {error && (
         <p role="alert" className="mt-4 text-sm text-red-800">
           {error}
@@ -59,7 +78,7 @@ export function TeamPanel() {
                 {member.email} · {member.role}
               </p>
             </div>
-            {member.role === "employee" && (
+            {member.role !== "owner" && (
               <button
                 disabled={busy}
                 className="secondary-button"
@@ -115,12 +134,39 @@ export function TeamPanel() {
           maxLength={254}
           disabled={busy}
         />
+        <label className="field-label mt-4" htmlFor="employee-role">
+          Access level
+        </label>
+        <select
+          id="employee-role"
+          className="field"
+          value={role}
+          disabled={busy}
+          onChange={(event) => {
+            setRole(event.target.value as InviteRole);
+            setToken("");
+          }}
+        >
+          <option value="employee">
+            Employee — memory and approved actions
+          </option>
+          <option value="viewer">Viewer — read-only company access</option>
+        </select>
+        <p className="mt-2 text-xs leading-5 text-black/55">
+          {role === "viewer"
+            ? "Can ask questions and read internal company memory. Cannot change it or use connected tools."
+            : "Can add and edit company memory, connect their own Gmail and review their own email actions."}{" "}
+          This role is saved with the invitation. An invitation does not change
+          an existing member’s role.
+        </p>
         <button disabled={busy} className="primary-button mt-4">
           Create invitation code
         </button>
         {token && (
           <div role="status" className="mt-5 rounded-xl bg-[#e8ece3] p-4">
-            <p className="text-sm font-medium">Invitation for {email}</p>
+            <p className="text-sm font-medium">
+              Invitation for {email} · {role}
+            </p>
             <input
               aria-label="Invitation code"
               className="field mt-3 font-mono text-xs"

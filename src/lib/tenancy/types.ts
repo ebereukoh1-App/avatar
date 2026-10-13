@@ -2,23 +2,25 @@ import type { CompanyProfile, WorkspaceSnapshot } from "../workspace/types.ts";
 import type { KnowledgeSource } from "../knowledge/types.ts";
 
 export type Viewer = { id: string; email: string; name: string };
+export type CompanyRole = "owner" | "employee" | "viewer";
+export type InviteRole = Exclude<CompanyRole, "owner">;
 export type Membership = {
   companyId: string;
   name: string;
-  role: "owner" | "employee";
+  role: CompanyRole;
 };
 export type SessionInfo = { viewer: Viewer | null; companies: Membership[] };
 export type CompanyWorkspace = WorkspaceSnapshot & {
   sources: KnowledgeSource[];
   companyId: string;
-  role: "owner" | "employee";
+  role: CompanyRole;
   profile: CompanyProfile;
 };
 export type MemberInfo = {
   userId: string;
   email: string;
   name: string;
-  role: "owner" | "employee";
+  role: CompanyRole;
 };
 export type GmailConnection = {
   id: string;

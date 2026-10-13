@@ -3,6 +3,8 @@ import { DatabaseSync } from "node:sqlite";
 import { hash, seal, unseal } from "../connectors/secrets.ts";
 import { WorkspaceError } from "../workspace/validation.ts";
 import { parseEmail } from "../connectors/validation.ts";
+import { parseInviteRole } from "./roles.ts";
+import { migrateRoles } from "./migrations.ts";
 import type { CompanyProfile } from "../workspace/types.ts";
 import type {
   EmailAction,
@@ -33,6 +35,7 @@ export class TenantStore {
       CREATE INDEX IF NOT EXISTS actions_owner ON actions(companyId,userId,createdAt);
       CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, companyId TEXT NOT NULL, userId TEXT NOT NULL, actionId TEXT, event TEXT NOT NULL, at TEXT NOT NULL);
     `);
+    migrateRoles(this.db);
   }
   close() {
     this.db.close();
@@ -82,6 +85,13 @@ export class TenantStore {
       ),
     );
   }
+  requireContributor(companyId: string, userId: string) {
+    if (this.member(companyId, userId) === "viewer")
+      throw new WorkspaceError(
+        "Viewer access is read-only. Ask the company owner for help with changes or actions.",
+        403,
+      );
+  }
   createCompany(viewer: Viewer, profile: CompanyProfile) {
     return this.tx(() => {
       this.registerViewer(viewer);
@@ -117,8 +127,14 @@ export class TenantStore {
       )
       .all(companyId) as MemberInfo[];
   }
-  invite(companyId: string, userId: string, email: string) {
+  invite(
+    companyId: string,
+    userId: string,
+    email: string,
+    roleInput?: unknown,
+  ) {
     this.member(companyId, userId, true);
+    const role = parseInviteRole(roleInput);
     if (
       Number(
         this.db
@@ -132,7 +148,7 @@ export class TenantStore {
     const token = randomBytes(32).toString("base64url");
     this.db
       .prepare(
-        "INSERT INTO invitations(id,companyId,email,tokenHash,expiresAt) VALUES(?,?,?,?,?)",
+        "INSERT INTO invitations(id,companyId,email,tokenHash,expiresAt,role) VALUES(?,?,?,?,?,?)",
       )
       .run(
         randomUUID(),
@@ -140,6 +156,7 @@ export class TenantStore {
         email.toLowerCase(),
         hash(token),
         Date.now() + 24 * 60 * 60 * 1000,
+        role,
       );
     this.record(companyId, userId, "member.invited");
     return token;
@@ -159,9 +176,13 @@ export class TenantStore {
       this.registerViewer(viewer);
       this.db
         .prepare(
-          "INSERT INTO members(companyId,userId,role) VALUES(?,?,'employee') ON CONFLICT(companyId,userId) DO NOTHING",
+          "INSERT INTO members(companyId,userId,role) VALUES(?,?,?) ON CONFLICT(companyId,userId) DO NOTHING",
         )
-        .run(String(invitation.companyId), viewer.id);
+        .run(
+          String(invitation.companyId),
+          viewer.id,
+          parseInviteRole(invitation.role),
+        );
       this.db
         .prepare("UPDATE invitations SET usedAt=? WHERE id=?")
         .run(Date.now(), String(invitation.id));
@@ -182,7 +203,7 @@ export class TenantStore {
         .get(removedUserId);
       this.db
         .prepare(
-          "DELETE FROM members WHERE companyId=? AND userId=? AND role='employee'",
+          "DELETE FROM members WHERE companyId=? AND userId=? AND role IN ('employee','viewer')",
         )
         .run(companyId, removedUserId);
       this.db
@@ -203,7 +224,7 @@ export class TenantStore {
     });
   }
   connection(companyId: string, userId: string): GmailConnection | null {
-    this.member(companyId, userId);
+    this.requireContributor(companyId, userId);
     return (
       (this.db
         .prepare(
@@ -218,7 +239,7 @@ export class TenantStore {
     email: string,
     tokens: GmailTokens,
   ) {
-    this.member(companyId, userId);
+    this.requireContributor(companyId, userId);
     const id = randomUUID();
     const secret = seal(tokens, this.key, `${companyId}:${userId}:${id}`);
     this.db
@@ -230,7 +251,7 @@ export class TenantStore {
     return this.connection(companyId, userId)!;
   }
   tokens(companyId: string, userId: string, connectionId: string): GmailTokens {
-    this.member(companyId, userId);
+    this.requireContributor(companyId, userId);
     const row = this.db
       .prepare(
         "SELECT secret FROM connections WHERE companyId=? AND userId=? AND id=?",
@@ -253,7 +274,7 @@ export class TenantStore {
     connectionId: string,
     tokens: GmailTokens,
   ) {
-    this.member(companyId, userId);
+    this.requireContributor(companyId, userId);
     if (
       !this.db
         .prepare(
@@ -269,7 +290,7 @@ export class TenantStore {
       throw new WorkspaceError("Gmail was disconnected.", 409);
   }
   disconnect(companyId: string, userId: string) {
-    this.member(companyId, userId);
+    this.requireContributor(companyId, userId);
     this.db
       .prepare("DELETE FROM connections WHERE companyId=? AND userId=?")
       .run(companyId, userId);
@@ -289,7 +310,7 @@ export class TenantStore {
     sessionId: string,
     verifier: string,
   ) {
-    this.member(companyId, userId);
+    this.requireContributor(companyId, userId);
     const state = randomBytes(32).toString("base64url");
     this.db
       .prepare(
@@ -320,7 +341,7 @@ export class TenantStore {
           "Gmail authorization expired or belongs to a different session. Start again.",
           403,
         );
-      this.member(String(row.companyId), userId);
+      this.requireContributor(String(row.companyId), userId);
       this.db.prepare("DELETE FROM oauth WHERE stateHash=?").run(hash(state));
       return {
         companyId: String(row.companyId),
@@ -329,7 +350,7 @@ export class TenantStore {
     });
   }
   propose(companyId: string, userId: string, draft: EmailDraft): EmailAction {
-    this.member(companyId, userId);
+    this.requireContributor(companyId, userId);
     draft = parseEmail(draft);
     const connection = this.connection(companyId, userId);
     if (!connection)
@@ -407,6 +428,7 @@ export class TenantStore {
   }
   claimSend(companyId: string, userId: string, id: string, digest: string) {
     return this.tx(() => {
+      this.requireContributor(companyId, userId);
       const action = this.action(companyId, userId, id);
       if (digest !== action.digest)
         throw new WorkspaceError(
@@ -435,7 +457,7 @@ export class TenantStore {
     });
   }
   reject(companyId: string, userId: string, id: string) {
-    this.member(companyId, userId);
+    this.requireContributor(companyId, userId);
     if (
       !this.db
         .prepare(

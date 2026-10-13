@@ -8,13 +8,17 @@ export function GET(request: Request) {
   );
 }
 export function POST(request: Request) {
-  return protectedRoute(request, async ({ registry, companyId, viewer }) => ({
-    token: registry.invite(
-      companyId,
-      viewer.id,
-      emailAddress(object(await readJson(request)).email),
-    ),
-  }));
+  return protectedRoute(request, async ({ registry, companyId, viewer }) => {
+    const input = object(await readJson(request));
+    return {
+      token: registry.invite(
+        companyId,
+        viewer.id,
+        emailAddress(input.email),
+        input.role,
+      ),
+    };
+  });
 }
 export function DELETE(request: Request) {
   return protectedRoute(request, async ({ registry, companyId, viewer }) => {

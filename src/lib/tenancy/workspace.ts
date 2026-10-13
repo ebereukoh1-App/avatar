@@ -31,6 +31,9 @@ export class CompanyAccess {
   private check(owner = false) {
     return this.registry.member(this.companyId, this.userId, owner);
   }
+  requireWrite() {
+    this.registry.requireContributor(this.companyId, this.userId);
+  }
   snapshot(): CompanyWorkspace {
     const role = this.check();
     return {
@@ -47,11 +50,11 @@ export class CompanyAccess {
     this.registry.saveProfile(this.companyId, this.userId, profile);
   }
   saveNote(note: { title: string; content: string }, id?: string) {
-    this.check();
+    this.requireWrite();
     return this.memory.saveNote(note, id);
   }
   deleteNote(id: string) {
-    this.check();
+    this.requireWrite();
     this.memory.deleteNote(id);
   }
   conversation(id: string) {
@@ -94,26 +97,26 @@ export class CompanyAccess {
     input: Omit<Parameters<KnowledgeStore["start"]>[0], "createdBy">,
     refreshId?: string,
   ) {
-    this.check();
+    this.requireWrite();
     return this.knowledge.start(
       { ...input, createdBy: this.userId },
       refreshId,
     );
   }
   completeSource(...args: Parameters<KnowledgeStore["complete"]>) {
-    this.check();
+    this.requireWrite();
     return this.knowledge.complete(...args);
   }
   failSource(...args: Parameters<KnowledgeStore["fail"]>) {
-    this.check();
+    this.requireWrite();
     return this.knowledge.fail(...args);
   }
   enableSource(id: string, enabled: boolean) {
-    this.check();
+    this.requireWrite();
     return this.knowledge.enable(id, enabled);
   }
   deleteSource(id: string) {
-    this.check();
+    this.requireWrite();
     this.knowledge.remove(id);
   }
 }

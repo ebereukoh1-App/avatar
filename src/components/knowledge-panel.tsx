@@ -12,10 +12,12 @@ function SourcePreview({
   id,
   onRefresh,
   onClose,
+  readOnly,
 }: {
   id: string;
   onRefresh: () => Promise<void>;
   onClose: () => void;
+  readOnly: boolean;
 }) {
   const [source, setSource] = useState<SourceDetail | null>(null);
   const [error, setError] = useState("");
@@ -107,53 +109,55 @@ function SourcePreview({
             have access. Pausing or deleting a source excludes it from future
             retrieval; existing chat answers and history are not erased.
           </p>
-          <div className="mt-4 flex flex-wrap gap-2">
-            {["ready", "review"].includes(source.status) && (
+          {!readOnly && (
+            <div className="mt-4 flex flex-wrap gap-2">
+              {["ready", "review"].includes(source.status) && (
+                <button
+                  className="primary-button"
+                  disabled={busy}
+                  onClick={() =>
+                    void run(async () => {
+                      await requestJson(`/api/knowledge/${id}`, "PATCH", {
+                        enabled: !source.enabled,
+                      });
+                      setSource(await requestJson(`/api/knowledge/${id}`));
+                    })
+                  }
+                >
+                  {source.enabled
+                    ? "Pause use in answers"
+                    : "Use in company memory"}
+                </button>
+              )}
+              {source.kind === "website" && source.status !== "processing" && (
+                <button
+                  className="secondary-button"
+                  disabled={busy}
+                  onClick={() =>
+                    void run(async () => {
+                      await requestJson(
+                        `/api/knowledge/${id}/refresh`,
+                        "POST",
+                        {},
+                      );
+                      setSource(await requestJson(`/api/knowledge/${id}`));
+                      setVisible(8);
+                    })
+                  }
+                >
+                  {busy ? "Working…" : "Refresh from website"}
+                </button>
+              )}
               <button
-                className="primary-button"
+                className="secondary-button text-red-800"
                 disabled={busy}
-                onClick={() =>
-                  void run(async () => {
-                    await requestJson(`/api/knowledge/${id}`, "PATCH", {
-                      enabled: !source.enabled,
-                    });
-                    setSource(await requestJson(`/api/knowledge/${id}`));
-                  })
-                }
+                onClick={() => setConfirmDelete(true)}
               >
-                {source.enabled
-                  ? "Pause use in answers"
-                  : "Use in company memory"}
+                Remove source
               </button>
-            )}
-            {source.kind === "website" && source.status !== "processing" && (
-              <button
-                className="secondary-button"
-                disabled={busy}
-                onClick={() =>
-                  void run(async () => {
-                    await requestJson(
-                      `/api/knowledge/${id}/refresh`,
-                      "POST",
-                      {},
-                    );
-                    setSource(await requestJson(`/api/knowledge/${id}`));
-                    setVisible(8);
-                  })
-                }
-              >
-                {busy ? "Working…" : "Refresh from website"}
-              </button>
-            )}
-            <button
-              className="secondary-button text-red-800"
-              disabled={busy}
-              onClick={() => setConfirmDelete(true)}
-            >
-              Remove source
-            </button>
-          </div>
-          {confirmDelete && (
+            </div>
+          )}
+          {confirmDelete && !readOnly && (
             <div className="mt-4 rounded-xl bg-red-50 p-4 text-sm">
               <p>
                 Remove this source and its extracted text permanently? Existing
@@ -226,10 +230,12 @@ export function KnowledgePanel({
   sources,
   onRefresh,
   focusSource,
+  readOnly = false,
 }: {
   sources: KnowledgeSource[];
   onRefresh: () => Promise<void>;
   focusSource?: string | null;
+  readOnly?: boolean;
 }) {
   const [mode, setMode] = useState<"file" | "website" | null>(null);
   const [selected, setSelected] = useState<string | null>(focusSource ?? null);
@@ -325,46 +331,48 @@ export function KnowledgePanel({
           Refresh library
         </button>
       </div>
-      <div className="mt-4 grid gap-3 sm:grid-cols-2">
-        <button
-          disabled={busy}
-          className={`rounded-2xl border p-5 text-left transition hover:border-black/30 ${mode === "file" ? "border-[#64765a] bg-[#e8ece3]" : "border-black/10 bg-white"}`}
-          onClick={() => {
-            setMode("file");
-            setError("");
-            setNotice("");
-          }}
-        >
-          <span className="text-xl" aria-hidden="true">
-            ↥
-          </span>
-          <span className="mt-3 block font-medium">Upload a document</span>
-          <span className="mt-1 block text-xs leading-5 text-black/55">
-            PDF, Word (.docx), TXT, Markdown
-            <br />5 MB per file · Text extraction, no OCR
-          </span>
-        </button>
-        <button
-          disabled={busy}
-          className={`rounded-2xl border p-5 text-left transition hover:border-black/30 ${mode === "website" ? "border-[#64765a] bg-[#e8ece3]" : "border-black/10 bg-white"}`}
-          onClick={() => {
-            setMode("website");
-            setError("");
-            setNotice("");
-          }}
-        >
-          <span className="text-xl" aria-hidden="true">
-            ◎
-          </span>
-          <span className="mt-3 block font-medium">Import a website</span>
-          <span className="mt-1 block text-xs leading-5 text-black/55">
-            One public page or a crawl of up to 5 pages
-            <br />
-            No sign-in, scripts, or private networks
-          </span>
-        </button>
-      </div>
-      {mode && (
+      {!readOnly && (
+        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+          <button
+            disabled={busy}
+            className={`rounded-2xl border p-5 text-left transition hover:border-black/30 ${mode === "file" ? "border-[#64765a] bg-[#e8ece3]" : "border-black/10 bg-white"}`}
+            onClick={() => {
+              setMode("file");
+              setError("");
+              setNotice("");
+            }}
+          >
+            <span className="text-xl" aria-hidden="true">
+              ↥
+            </span>
+            <span className="mt-3 block font-medium">Upload a document</span>
+            <span className="mt-1 block text-xs leading-5 text-black/55">
+              PDF, Word (.docx), TXT, Markdown
+              <br />5 MB per file · Text extraction, no OCR
+            </span>
+          </button>
+          <button
+            disabled={busy}
+            className={`rounded-2xl border p-5 text-left transition hover:border-black/30 ${mode === "website" ? "border-[#64765a] bg-[#e8ece3]" : "border-black/10 bg-white"}`}
+            onClick={() => {
+              setMode("website");
+              setError("");
+              setNotice("");
+            }}
+          >
+            <span className="text-xl" aria-hidden="true">
+              ◎
+            </span>
+            <span className="mt-3 block font-medium">Import a website</span>
+            <span className="mt-1 block text-xs leading-5 text-black/55">
+              One public page or a crawl of up to 5 pages
+              <br />
+              No sign-in, scripts, or private networks
+            </span>
+          </button>
+        </div>
+      )}
+      {mode && !readOnly && (
         <form
           key={mode}
           onSubmit={submit}
@@ -526,6 +534,7 @@ export function KnowledgePanel({
           id={selected}
           onRefresh={onRefresh}
           onClose={() => setSelected(null)}
+          readOnly={readOnly}
         />
       )}
     </section>

@@ -74,7 +74,7 @@ export function gmailTools(
     ],
     async execute(name, args) {
       try {
-        store.member(companyId, userId);
+        store.requireContributor(companyId, userId);
         if (args.length > 12_000)
           throw new WorkspaceError("Tool arguments are too large.");
         const input = object(JSON.parse(args));

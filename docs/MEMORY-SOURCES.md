@@ -69,9 +69,11 @@ SQLite journals, backups, or previously submitted provider requests.
 
 - Sign-in and company membership are required on every source route. Source IDs
   alone grant no access. The server checks membership again after extraction.
-- All company employees can add and manage shared sources, consistent with the
+- Owners and employees can add and manage shared sources, consistent with the
   existing quick-note permissions. There are no per-document ACLs or owner-only
-  publishing roles yet. Do not import payroll, credentials, HR records, or other
+  publishing roles yet. Viewers can read sources but cannot upload, refresh,
+  enable, pause, edit or remove memory; the server enforces this restriction.
+  Do not import payroll, credentials, HR records, or other
   material that should not be shared with everyone in the company.
 - Extracted text and metadata stay in the selected company's local
   `.avatar-data/companies/<company-id>/knowledge.sqlite`. They are Git-ignored,

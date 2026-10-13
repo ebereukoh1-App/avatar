@@ -282,8 +282,12 @@ function AvatarWorkspace({
   const navigation: { id: View; label: string; symbol: string }[] = [
     { id: "chat", label: "Chat", symbol: "⌂" },
     { id: "memory", label: "Company memory", symbol: "◇" },
-    { id: "gmail", label: "My Gmail", symbol: "✉" },
-    { id: "approvals", label: "My approvals", symbol: "✓" },
+    ...(company.role !== "viewer"
+      ? [
+          { id: "gmail" as const, label: "My Gmail", symbol: "✉" },
+          { id: "approvals" as const, label: "My approvals", symbol: "✓" },
+        ]
+      : []),
     ...(company.role === "owner"
       ? [
           { id: "team" as const, label: "Team", symbol: "♧" },
@@ -478,6 +482,7 @@ function AvatarWorkspace({
                 sources={workspace.sources}
                 onRefresh={refresh}
                 focusSource={memorySource}
+                readOnly={workspace.role === "viewer"}
               />
             </div>
           ) : (
@@ -644,15 +649,17 @@ function AvatarWorkspace({
                       placeholder="Ask Avatar about your company…"
                     />
                     <div className="flex items-center justify-between border-t border-black/6 pt-3">
-                      <label className="flex items-center gap-2 text-xs text-black/60">
-                        <input
-                          type="checkbox"
-                          checked={useGmail}
-                          onChange={(e) => setUseGmail(e.target.checked)}
-                          disabled={busy}
-                        />
-                        Use my Gmail
-                      </label>
+                      {company.role !== "viewer" && (
+                        <label className="flex items-center gap-2 text-xs text-black/60">
+                          <input
+                            type="checkbox"
+                            checked={useGmail}
+                            onChange={(e) => setUseGmail(e.target.checked)}
+                            disabled={busy}
+                          />
+                          Use my Gmail
+                        </label>
+                      )}
                       <button
                         type="button"
                         className="rounded-lg px-2 py-1.5 text-xs text-black/60 hover:bg-black/5"

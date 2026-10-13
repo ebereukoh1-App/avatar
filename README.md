@@ -13,6 +13,13 @@ shared company memory, private saved conversations, and a Gmail connector with
 human-approved sending. Gmail requires developer OAuth configuration and each
 mailbox owner's consent. This remains a local prototype, not a public deployment.
 
+## Sprint and progress
+
+Start with the [30-day progress map](docs/SPRINT.md). The
+[original detailed sprint](docs/SPRINT-ORIGINAL.md) preserves the complete plan;
+the map distinguishes local implementation, live setup, production gates and
+deferred work. This chat is pinned as **Avatar sprint and progress map**.
+
 ## Foundation
 
 - Next.js with the App Router, Turbopack development, and Webpack production builds
@@ -33,7 +40,7 @@ mailbox owner's consent. This remains a local prototype, not a public deployment
 - Production and cross-origin safety gates on all workspace APIs
 - Automated persistence, validation, retrieval, and safety tests
 - Better Auth email/password sign-in with hashed passwords and revocable sessions
-- Owner/employee roles, single-use invitations, and per-company storage isolation
+- Owner/employee/viewer roles, role-bound invitations, and per-company storage isolation
 - Private Gmail OAuth connections, encrypted tokens, and bounded read/search tools
 - Immutable email proposals, explicit approvals, and durable execution records
 
@@ -193,7 +200,12 @@ migration; this version does not perform one.
   This uses Node's built-in SQLite driver, still experimental in Node 22.
 - Company access is checked from the signed-in session on every protected request;
   a browser-supplied company ID does not grant membership. Owners manage the team
-  and company profile; employees can edit shared memory. Chats, Gmail connections,
+  and company profile; employees can edit shared memory. Viewers can read internal
+  company memory and use private chat, but cannot change memory, connect Gmail,
+  or propose/approve email actions. Server-side checks enforce these limits on
+  every operation. New invitation roles cannot promote existing memberships.
+  Role editing and a separate delegated administrator role are not yet available.
+  Chats, Gmail connections,
   and approvals are private per employee/company. Anyone with local filesystem
   access can bypass application controls: this is not a hostile-host boundary.
 - Sign-in sessions expire after 12 hours and are revocable on logout. Passwords

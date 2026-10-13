@@ -171,11 +171,13 @@ export function MemoryPanel({
   onRefresh,
   sources,
   focusSource,
+  readOnly = false,
 }: {
   notes: MemoryNote[];
   onRefresh: () => Promise<void>;
   sources: KnowledgeSource[];
   focusSource?: string | null;
+  readOnly?: boolean;
 }) {
   const [editing, setEditing] = useState<string | null>(null);
   const [search, setSearch] = useState("");
@@ -198,16 +200,18 @@ export function MemoryPanel({
             Avatar selects relevant excerpts when employees ask questions.
           </p>
         </div>
-        <button
-          type="button"
-          className="primary-button"
-          onClick={() => {
-            setEditing("new");
-            setNotice("");
-          }}
-        >
-          + Write a note
-        </button>
+        {!readOnly && (
+          <button
+            type="button"
+            className="primary-button"
+            onClick={() => {
+              setEditing("new");
+              setNotice("");
+            }}
+          >
+            + Write a note
+          </button>
+        )}
       </div>
       <div className="mt-5 flex flex-wrap gap-2 text-xs text-black/65">
         <span className="rounded-full border border-black/10 bg-white px-3 py-1.5">
@@ -224,10 +228,17 @@ export function MemoryPanel({
         Relevant excerpts are sent to OpenAI during chat. Imports are reviewed
         before use. Use non-sensitive information in this local prototype.
       </p>
+      {readOnly && (
+        <p className="mt-4 rounded-xl bg-[#e8ece3] p-4 text-sm" role="status">
+          Viewer access · You can read company memory and ask Avatar questions.
+          Only owners and employees can add, change or remove sources.
+        </p>
+      )}
       <KnowledgePanel
         sources={sources}
         onRefresh={onRefresh}
         focusSource={focusSource}
+        readOnly={readOnly}
       />
       <h2 className="mt-10 border-t border-black/10 pt-7 text-lg font-semibold">
         Quick notes
@@ -266,8 +277,8 @@ export function MemoryPanel({
                   {note.content}
                 </span>
                 <span className="mt-3 block text-[11px] text-black/50">
-                  Updated {new Date(note.updatedAt).toLocaleDateString()} · Edit
-                  note →
+                  Updated {new Date(note.updatedAt).toLocaleDateString()} ·{" "}
+                  {readOnly ? "Read note" : "Edit note"} →
                 </span>
               </button>
             ))}
@@ -287,7 +298,7 @@ export function MemoryPanel({
             )}
           </div>
         </div>
-        {editing && (
+        {editing && !readOnly && (
           <NoteEditor
             key={editing}
             note={notes.find((note) => note.id === editing)}
@@ -298,6 +309,27 @@ export function MemoryPanel({
               setNotice("Company memory updated.");
             }}
           />
+        )}
+        {editing && readOnly && (
+          <section
+            className="rounded-2xl border border-black/10 bg-white p-5"
+            aria-label="Read memory note"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="font-semibold">
+                {notes.find((note) => note.id === editing)?.title}
+              </h2>
+              <button
+                className="secondary-button"
+                onClick={() => setEditing(null)}
+              >
+                Close
+              </button>
+            </div>
+            <p className="mt-4 text-sm leading-6 break-words whitespace-pre-wrap">
+              {notes.find((note) => note.id === editing)?.content}
+            </p>
+          </section>
         )}
       </div>
     </div>

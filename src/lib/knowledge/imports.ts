@@ -25,6 +25,7 @@ async function complete(
   }
 }
 export async function uploadSource(store: CompanyAccess, request: Request) {
+  store.requireWrite();
   const { name, bytes } = await readUpload(request);
   const key = createHash("sha256").update(bytes).digest("hex");
   const job = store.startSource({
@@ -44,6 +45,7 @@ export async function websiteSource(
   crawl: boolean,
   signal?: AbortSignal,
 ) {
+  store.requireWrite();
   const url = publicUrl(urlInput).toString();
   const job = store.startSource({
     kind: "website",
@@ -59,6 +61,7 @@ export async function refreshWebsite(
   id: string,
   signal?: AbortSignal,
 ) {
+  store.requireWrite();
   const source = store.source(id);
   if (source.kind !== "website")
     throw new WorkspaceError(
