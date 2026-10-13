@@ -5,8 +5,8 @@ employees one conversational interface for company knowledge, coordination,
 and approved actions across connected tools, while keeping internal and
 customer-facing conversations safely separated.
 
-This repository currently contains the Day 1 application foundation and the
-first product shell. It does not yet contain production authentication,
+This repository contains the Day 1 application foundation and Avatar's first
+working chat vertical slice. It does not yet contain production authentication,
 connectors, persistent memory, or agent actions.
 
 ## Foundation
@@ -18,6 +18,8 @@ connectors, persistent memory, or agent actions.
 - Prettier with Tailwind class sorting
 - Shared Cursor recommendations and format-on-save settings
 - npm lockfile for repeatable installations
+- A validated, streaming, server-side OpenAI Responses API gateway
+- A production safety gate that blocks unauthenticated model usage by default
 
 ## Start locally
 
@@ -51,17 +53,22 @@ Run `npm run check` before every commit. Run both `npm run check` and
 
 ## Environment variables
 
-Copy `.env.example` to `.env.local` when the project begins using external
-services. Real credentials must never be committed to Git. Only variable names
-and safe examples belong in `.env.example`.
+Copy `.env.example` to `.env.local`, then add an OpenAI API key to enable local
+chat. Real credentials must never be committed to Git. Only variable names and
+safe examples belong in `.env.example`.
+
+The API key is read only by the server route and is never sent to the browser.
+Production chat stays disabled until authentication is implemented unless
+`AVATAR_ENABLE_UNAUTHENTICATED_CHAT` is deliberately set to `true`.
 
 ## Current structure
 
 ```text
 src/app/
+  api/chat/route.ts  Validated, streamed model gateway
   globals.css  Global design tokens and base styles
   layout.tsx   Root document and product metadata
-  page.tsx     Avatar's initial company workspace shell
+  page.tsx     Interactive Avatar company workspace
 ```
 
 The architecture will grow in vertical slices. Authentication, company
