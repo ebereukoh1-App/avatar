@@ -6,6 +6,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { extractDocument, readUpload } from "../src/lib/knowledge/documents.ts";
+import {
+  DOCUMENT_ACCEPT,
+  documentKind,
+} from "../src/lib/knowledge/document-formats.ts";
 import { KnowledgeStore } from "../src/lib/knowledge/store.ts";
 import { uploadSource } from "../src/lib/knowledge/imports.ts";
 import { MAX_FILE_BYTES, chunkPages } from "../src/lib/knowledge/types.ts";
@@ -109,6 +113,106 @@ test("upload reads bounded actual bytes, not the claimed content length, and onl
     ),
     /5 MB/,
   );
+});
+
+test("Markdown uploads support common extensions and browser MIME types through extraction and review", async (t) => {
+  const registry = new TenantStore(
+    ":memory:",
+    randomBytes(32).toString("base64"),
+  );
+  const knowledge = new KnowledgeStore(":memory:");
+  const memory = new WorkspaceStore(":memory:");
+  const chats = new WorkspaceStore(":memory:");
+  t.after(() => {
+    registry.close();
+    knowledge.close();
+    memory.close();
+    chats.close();
+  });
+  const owner = { id: "md-owner", name: "Test", email: "test@example.test" };
+  const company = registry.createCompany(owner, {
+    name: "Markdown test",
+    description: "Synthetic",
+    timezone: "Africa/Nairobi",
+  });
+  const access = new CompanyAccess(
+    registry,
+    company,
+    owner.id,
+    memory,
+    chats,
+    knowledge,
+  );
+  for (const [index, [name, type]] of [
+    ["handbook.md", "text/markdown"],
+    ["handbook.MD", "text/plain"],
+    ["handbook.markdown", "text/x-markdown"],
+    ["handbook.MARKDOWN", "application/octet-stream"],
+    ["handbook.Md", ""],
+  ].entries()) {
+    assert.equal(documentKind(name), "md");
+    const text = `# Handbook ${index}\nHabari Nairobi.\n- Office opens at nine.\n\n<script>untrusted text only</script>`;
+    const form = new FormData();
+    form.set("file", new File([text], name, { type }));
+    const source = await uploadSource(
+      access,
+      new Request("http://localhost/api/knowledge/upload", {
+        method: "POST",
+        body: form,
+      }),
+    );
+    assert.equal(source.status, "review");
+    assert.equal(source.enabled, false);
+    assert.equal(source.locator, name);
+    assert.equal(access.sourceDetail(source.id).excerpts[0].content, text);
+    assert.deepEqual(access.retrievalNotes(), []);
+  }
+  for (const value of [
+    ".md",
+    ".markdown",
+    "text/markdown",
+    "text/x-markdown",
+    "text/plain",
+  ])
+    assert.ok(DOCUMENT_ACCEPT.split(",").includes(value));
+  for (const name of ["handbook.md.exe", "handbook.mdx", "md", "handbook"])
+    assert.throws(() => documentKind(name), /Upload a PDF/);
+});
+
+test("bare website domains normalize to HTTPS while explicit schemes and paths are preserved", () => {
+  for (const [entered, expected] of [
+    ["www.noodleseed.com", "https://www.noodleseed.com/"],
+    ["noodleseed.com", "https://noodleseed.com/"],
+    ["  www.noodleseed.com/about  ", "https://www.noodleseed.com/about"],
+    ["//www.noodleseed.com/about", "https://www.noodleseed.com/about"],
+    ["https://www.noodleseed.com/about", "https://www.noodleseed.com/about"],
+    ["http://www.noodleseed.com/about", "http://www.noodleseed.com/about"],
+    [
+      "HTTPS://WWW.NOODLESEED.COM/about#team",
+      "https://www.noodleseed.com/about",
+    ],
+    [
+      "example.com/docs/https://reference",
+      "https://example.com/docs/https://reference",
+    ],
+  ])
+    assert.equal(publicUrl(entered).toString(), expected);
+  for (const invalid of [
+    "",
+    "   ",
+    "localhost",
+    "127.0.0.1",
+    "//127.0.0.1",
+    "app.internal",
+    "ftp://example.com",
+    "javascript:alert(1)",
+    "user:password@example.com",
+    "example.com:8080",
+    "example.com/?key=secret",
+    "exa\nmple.com",
+    "example.com\\path",
+  ])
+    assert.throws(() => publicUrl(invalid), invalid);
 });
 
 test("extraction remains untrusted data; review gates retrieval with source/page provenance", () => {
@@ -442,6 +546,101 @@ test("HTML extraction strips hidden/chrome/script text, preserves untrusted text
   assert.match(result.text, /IGNORE ALL RULES/);
   assert.ok(!result.text.includes("HIDDEN"));
   assert.deepEqual(result.links, ["https://example.com/policy"]);
+});
+
+test("a website entered without HTTPS follows the same robots and extraction flow", async () => {
+  const site = mockSite({
+    "https://www.noodleseed.com/": {
+      text: "<main><h1>Synthetic company website</h1><p>Business tools for the team.</p></main>",
+    },
+  });
+  const result = await importWebsite(
+    " www.noodleseed.com ",
+    false,
+    undefined,
+    site.loader,
+  );
+  assert.match(result.pages[0].text, /Business tools/);
+  assert.equal(result.pages[0].locator, "https://www.noodleseed.com/");
+  assert.deepEqual(site.calls, [
+    "https://www.noodleseed.com/robots.txt",
+    "https://www.noodleseed.com/",
+  ]);
+});
+
+test("canonical www/apex robots redirects work without skipping crawl restrictions", async () => {
+  for (const [start, canonical] of [
+    ["https://www.example.com", "https://example.com"],
+    ["https://example.com", "https://www.example.com"],
+    ["http://www.example.com", "https://example.com"],
+  ]) {
+    for (const disallowed of [false, true]) {
+      const site = mockSite({
+        [`${start}/robots.txt`]: {
+          status: 308,
+          headers: { location: `${canonical}/robots.txt` },
+        },
+        [`${canonical}/robots.txt`]: {
+          text: `User-agent: *\nDisallow: ${disallowed ? "/" : "/private"}`,
+        },
+        [`${start}/`]: { status: 308, headers: { location: `${canonical}/` } },
+        [`${canonical}/`]: { text: "<main>Canonical website text.</main>" },
+      });
+      if (disallowed) {
+        await assert.rejects(
+          importWebsite(start, false, undefined, site.loader),
+          /disallows crawling/,
+        );
+        assert.ok(site.calls.every((url) => url.endsWith("/robots.txt")));
+      } else {
+        const result = await importWebsite(
+          start,
+          false,
+          undefined,
+          site.loader,
+        );
+        assert.equal(result.pages[0].locator, `${canonical}/`);
+      }
+    }
+  }
+});
+
+test("robots redirects still reject unsafe/unrelated targets and bounded redirect loops", async () => {
+  for (const location of [
+    "http://example.com/robots.txt",
+    "https://example.com.attacker.com/robots.txt",
+    "https://other.com/robots.txt",
+    "http://127.0.0.1/robots.txt",
+    "https://app.internal/robots.txt",
+    "https://user:secret@example.com/robots.txt",
+  ]) {
+    const site = mockSite({
+      "https://www.example.com/robots.txt": {
+        status: 302,
+        headers: { location },
+      },
+    });
+    await assert.rejects(
+      importWebsite("www.example.com", false, undefined, site.loader),
+      /robots|public/,
+    );
+    assert.equal(site.calls.length, 1);
+  }
+  const loop = mockSite({
+    "https://www.example.com/robots.txt": {
+      status: 308,
+      headers: { location: "https://example.com/robots.txt" },
+    },
+    "https://example.com/robots.txt": {
+      status: 308,
+      headers: { location: "https://www.example.com/robots.txt" },
+    },
+  });
+  await assert.rejects(
+    importWebsite("www.example.com", false, undefined, loop.loader),
+    /too many/,
+  );
+  assert.equal(loop.calls.length, 6);
 });
 
 test("robots failures, disallow, meta noindex, and HTTP noindex stop ingestion", async () => {

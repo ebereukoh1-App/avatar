@@ -3,13 +3,8 @@ import { join } from "node:path";
 import { WorkspaceError } from "../workspace/validation.ts";
 import { MAX_FILE_BYTES } from "./types.ts";
 import type { ExtractedSource } from "./types.ts";
-
-export function documentKind(filename: string) {
-  const kind = filename.split(".").at(-1)?.toLowerCase();
-  if (!kind || !["pdf", "docx", "txt", "md"].includes(kind))
-    throw new WorkspaceError("Upload a PDF, DOCX, TXT, or Markdown file.", 415);
-  return kind;
-}
+import { documentKind } from "./document-formats.ts";
+export { documentKind } from "./document-formats.ts";
 export async function extractDocument(
   bytes: Uint8Array,
   filename: string,

@@ -7,6 +7,10 @@ import {
   workspaceHeaders,
 } from "@/lib/workspace/client";
 import type { KnowledgeSource, SourceDetail } from "@/lib/knowledge/types";
+import {
+  DOCUMENT_ACCEPT,
+  documentKind,
+} from "@/lib/knowledge/document-formats";
 
 function SourcePreview({
   id,
@@ -256,6 +260,7 @@ export function KnowledgePanel({
       let source: KnowledgeSource;
       if (mode === "file") {
         if (!file) throw new Error("Choose a document to upload.");
+        documentKind(file.name);
         if (file.size > 5 * 1024 * 1024)
           throw new Error(
             "The file exceeds 5 MB. Split it into smaller documents.",
@@ -338,6 +343,7 @@ export function KnowledgePanel({
             className={`rounded-2xl border p-5 text-left transition hover:border-black/30 ${mode === "file" ? "border-[#64765a] bg-[#e8ece3]" : "border-black/10 bg-white"}`}
             onClick={() => {
               setMode("file");
+              if (mode !== "file") setFile(null);
               setError("");
               setNotice("");
             }}
@@ -347,7 +353,7 @@ export function KnowledgePanel({
             </span>
             <span className="mt-3 block font-medium">Upload a document</span>
             <span className="mt-1 block text-xs leading-5 text-black/55">
-              PDF, Word (.docx), TXT, Markdown
+              PDF, Word (.docx), TXT, Markdown (.md / .markdown)
               <br />5 MB per file · Text extraction, no OCR
             </span>
           </button>
@@ -384,11 +390,20 @@ export function KnowledgePanel({
               <input
                 className="field mt-2 file:mr-4 file:rounded-lg file:border-0 file:bg-[#e8ece3] file:px-3 file:py-2"
                 type="file"
-                accept=".pdf,.docx,.txt,.md"
+                accept={DOCUMENT_ACCEPT}
+                aria-describedby="document-upload-help"
                 required
                 disabled={busy}
                 onChange={(e) => setFile(e.target.files?.[0] ?? null)}
               />
+              <span
+                id="document-upload-help"
+                className="mt-2 block text-xs leading-5 font-normal text-black/55"
+              >
+                Markdown files (.md, .MD and .markdown) are supported. Save text
+                files as UTF-8. File contents are imported as text, not run as
+                code.
+              </span>
             </label>
           ) : (
             <>
@@ -396,8 +411,13 @@ export function KnowledgePanel({
                 Website URL
                 <input
                   className="field mt-2"
-                  placeholder="https://your-company.com/about"
-                  type="url"
+                  placeholder="www.your-company.com/about"
+                  type="text"
+                  inputMode="url"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  aria-describedby="website-url-help"
                   value={url}
                   onChange={(e) => setUrl(e.target.value)}
                   maxLength={2000}
@@ -405,6 +425,13 @@ export function KnowledgePanel({
                   disabled={busy}
                 />
               </label>
+              <p
+                id="website-url-help"
+                className="text-xs leading-5 text-black/55"
+              >
+                Enter a domain or a full website address. We add https:// when
+                it is missing; an existing http:// or https:// is preserved.
+              </p>
               <label className="flex items-start gap-2 text-sm">
                 <input
                   className="mt-1"
@@ -448,7 +475,10 @@ export function KnowledgePanel({
               type="button"
               disabled={busy}
               className="secondary-button"
-              onClick={() => setMode(null)}
+              onClick={() => {
+                setMode(null);
+                setFile(null);
+              }}
             >
               Cancel
             </button>

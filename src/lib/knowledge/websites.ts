@@ -24,9 +24,18 @@ export type PageLoader = (
 
 export function publicUrl(input: string): URL {
   if (input.length > 2000) throw new WorkspaceError("Website URL is too long.");
+  const value = input.trim();
+  if (!value || /[\p{Cc}\\]/u.test(value))
+    throw new WorkspaceError("Enter a valid public website URL.");
   let url: URL;
   try {
-    url = new URL(input.includes("://") ? input : `https://${input}`);
+    url = new URL(
+      value.startsWith("//")
+        ? `https:${value}`
+        : /^[a-z][a-z0-9+.-]*:\/\//i.test(value)
+          ? value
+          : `https://${value}`,
+    );
   } catch {
     throw new WorkspaceError("Enter a valid public website URL.");
   }
@@ -315,7 +324,7 @@ export async function importWebsite(
     if (!robots.has(url.origin)) {
       let robotsUrl = new URL("/robots.txt", url),
         response: WebResponse | undefined;
-      for (let hop = 0; hop < 3; hop++) {
+      for (let hop = 0; hop <= 5; hop++) {
         response = await loader(robotsUrl, signal);
         if (
           response.status >= 300 &&
@@ -325,9 +334,22 @@ export async function importWebsite(
           const next = publicUrl(
             new URL(response.headers.location, robotsUrl).toString(),
           );
-          if (next.origin !== url.origin)
+          // Canonical www/apex redirects and HTTP -> HTTPS are common. Keep
+          // rules scoped to the ORIGINAL origin (RFC 9309 section 2.3.1.2).
+          // Deliberately reject unrelated hosts and HTTPS downgrades; the
+          // loader revalidates/pins public DNS for every permitted hop.
+          if (
+            next.hostname.replace(/^www\./, "") !==
+              url.hostname.replace(/^www\./, "") ||
+            (robotsUrl.protocol === "https:" && next.protocol !== "https:")
+          )
             throw new WorkspaceError(
-              "robots.txt redirects to another origin. Import blocked for review.",
+              "robots.txt redirects to an unrelated site or insecure connection. Import blocked for review.",
+              403,
+            );
+          if (hop === 5)
+            throw new WorkspaceError(
+              "robots.txt redirected too many times. Import blocked for review.",
               403,
             );
           robotsUrl = next;
