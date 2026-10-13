@@ -1,28 +1,15 @@
-import OpenAI from "openai";
-import type { Responses } from "openai/resources/responses/responses";
+import {
+  AvatarModelError,
+  getAvatarModelStatus,
+  streamAvatarReply,
+  type AvatarMessage,
+} from "@/lib/ai/avatar-model-gateway";
 
 const MAX_MESSAGES = 24;
 const MAX_MESSAGE_CHARACTERS = 8_000;
 const MAX_CONVERSATION_CHARACTERS = 50_000;
 
-const AVATAR_INSTRUCTIONS = `You are Avatar, a shared internal company assistant.
-
-Help employees find information, coordinate work, and prepare or carry out approved actions through connected company tools.
-
-For this early product version:
-- You have no company memory or connected tools unless the conversation explicitly provides that information.
-- Never claim that an email was sent, a booking was made, data was changed, or any other action was completed unless a tool result proves it.
-- Clearly distinguish a proposed action from a completed action.
-- Ask a concise clarifying question when essential context is missing.
-- Treat company and customer data as confidential.
-- Keep responses concise, practical, and easy to act on.`;
-
-type ChatMessage = {
-  role: "user" | "assistant";
-  content: string;
-};
-
-function parseMessages(value: unknown): ChatMessage[] | null {
+function parseMessages(value: unknown): AvatarMessage[] | null {
   if (
     !Array.isArray(value) ||
     value.length === 0 ||
@@ -31,7 +18,7 @@ function parseMessages(value: unknown): ChatMessage[] | null {
     return null;
   }
 
-  const messages: ChatMessage[] = [];
+  const messages: AvatarMessage[] = [];
   let totalCharacters = 0;
 
   for (const item of value) {
@@ -78,6 +65,25 @@ function errorResponse(message: string, status: number) {
   return Response.json({ error: message }, { status });
 }
 
+function modelErrorResponse(error: AvatarModelError) {
+  const statusByCode: Record<AvatarModelError["code"], number> = {
+    not_configured: 503,
+    authentication: 503,
+    rate_limit: 429,
+    timeout: 504,
+    request_rejected: 502,
+    upstream: 502,
+  };
+
+  return errorResponse(error.message, statusByCode[error.code]);
+}
+
+export function GET() {
+  return Response.json(getAvatarModelStatus(), {
+    headers: { "Cache-Control": "no-store" },
+  });
+}
+
 export async function POST(request: Request) {
   const contentLength = Number(request.headers.get("content-length") ?? 0);
 
@@ -92,15 +98,6 @@ export async function POST(request: Request) {
     return errorResponse(
       "Chat is disabled until company authentication is configured.",
       403,
-    );
-  }
-
-  const apiKey = process.env.OPENAI_API_KEY;
-
-  if (!apiKey) {
-    return errorResponse(
-      "Avatar's model is not configured yet. Add OPENAI_API_KEY to .env.local.",
-      503,
     );
   }
 
@@ -122,31 +119,37 @@ export async function POST(request: Request) {
     return errorResponse("The conversation format is invalid.", 400);
   }
 
-  const input: Responses.ResponseInput = messages.map((message) => ({
-    role: message.role,
-    content: message.content,
-  }));
-
   try {
-    const client = new OpenAI({ apiKey });
-    const stream = await client.responses.create({
-      model: process.env.OPENAI_MODEL?.trim() || "gpt-6-luna",
-      instructions: AVATAR_INSTRUCTIONS,
-      input,
-      reasoning: { effort: "low" },
-      max_output_tokens: 1_200,
-      store: false,
-      stream: true,
-    });
+    const stream = streamAvatarReply(messages, request.signal);
+    const firstEvent = await stream.next();
+
+    if (firstEvent.done) {
+      throw new AvatarModelError(
+        "upstream",
+        "Avatar returned an empty model response.",
+      );
+    }
 
     const encoder = new TextEncoder();
     const body = new ReadableStream<Uint8Array>({
       async start(controller) {
         try {
-          for await (const event of stream) {
-            if (event.type === "response.output_text.delta") {
+          function processEvent(event: typeof firstEvent.value) {
+            if (event.type === "text-delta") {
               controller.enqueue(encoder.encode(event.delta));
+            } else {
+              console.info("Avatar model request completed", {
+                model: event.model,
+                responseId: event.responseId,
+                usage: event.usage,
+              });
             }
+          }
+
+          processEvent(firstEvent.value);
+
+          for await (const event of stream) {
+            processEvent(event);
           }
 
           controller.close();
@@ -164,18 +167,16 @@ export async function POST(request: Request) {
       },
     });
   } catch (error) {
-    const status = error instanceof OpenAI.APIError ? error.status : undefined;
-
     console.error("Avatar model request failed", {
       name: error instanceof Error ? error.name : "UnknownError",
-      status,
+      code: error instanceof AvatarModelError ? error.code : undefined,
     });
 
-    return errorResponse(
-      status === 401
-        ? "The configured OpenAI API key was rejected."
-        : "Avatar could not reach the model. Please try again.",
-      status === 401 ? 503 : 502,
-    );
+    return error instanceof AvatarModelError
+      ? modelErrorResponse(error)
+      : errorResponse(
+          "Avatar could not reach the model. Please try again.",
+          502,
+        );
   }
 }

@@ -18,7 +18,9 @@ connectors, persistent memory, or agent actions.
 - Prettier with Tailwind class sorting
 - Shared Cursor recommendations and format-on-save settings
 - npm lockfile for repeatable installations
-- A validated, streaming, server-side OpenAI Responses API gateway
+- A provider boundary backed by the streaming OpenAI Responses API
+- GPT-6 Luna with low reasoning effort and concise output for the MVP
+- Per-request input/output limits, timeouts, retry handling, and token-usage logs
 - A production safety gate that blocks unauthenticated model usage by default
 
 ## Start locally
@@ -57,9 +59,27 @@ Copy `.env.example` to `.env.local`, then add an OpenAI API key to enable local
 chat. Real credentials must never be committed to Git. Only variable names and
 safe examples belong in `.env.example`.
 
+```bash
+cp .env.example .env.local
+```
+
+Then set the secret locally:
+
+```text
+OPENAI_API_KEY=your_key_here
+OPENAI_MODEL=gpt-6-luna
+```
+
 The API key is read only by the server route and is never sent to the browser.
 Production chat stays disabled until authentication is implemented unless
 `AVATAR_ENABLE_UNAUTHENTICATED_CHAT` is deliberately set to `true`.
+
+Avatar uses GPT-6 Luna through the Responses API with streaming enabled,
+`store: false`, low reasoning effort, low verbosity, and a 1,200-token maximum
+response. The chat endpoint limits conversation size and logs token counts—but
+never message contents or the API key—to support cost monitoring. The model
+gateway lives separately from the route so another provider can be added later
+without rewriting the chat interface.
 
 ## Current structure
 
@@ -69,6 +89,8 @@ src/app/
   globals.css  Global design tokens and base styles
   layout.tsx   Root document and product metadata
   page.tsx     Interactive Avatar company workspace
+src/lib/ai/
+  avatar-model-gateway.ts  GPT-6 configuration and provider boundary
 ```
 
 The architecture will grow in vertical slices. Authentication, company
