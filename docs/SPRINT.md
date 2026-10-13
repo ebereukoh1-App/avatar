@@ -2,7 +2,7 @@
 
 Updated: 13 October 2026 (Africa/Nairobi). Independent personal project.
 
-[Full original checklist](./SPRINT-ORIGINAL.md) · [Build guide](../README.md) · [Memory guide](./MEMORY-SOURCES.md) · [Gmail setup](./GMAIL-SETUP.md)
+[Full original checklist](./SPRINT-ORIGINAL.md) · [Build guide](../README.md) · [Memory guide](./MEMORY-SOURCES.md) · [Gmail setup](./GMAIL-SETUP.md) · [Security review](./SECURITY-REVIEW.md)
 
 ## The promise
 
@@ -15,14 +15,14 @@ This is a target, not a claim of production readiness or a guaranteed deadline.
 
 ## Progress map
 
-| Stage                   | Original days | Verified position                                                                                                 | Gate to finish                                                                                        |
-| ----------------------- | ------------- | ----------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| Foundation              | 1–5           | Local shell, sign-in, owner/admin/employee/viewer roles, guarded role editing, companies and private chats built. | Production auth/data/deployment, complete audit UI and monitoring.                                    |
-| Company memory          | 6–10          | Local documents, bounded website imports, review and cited retrieval built.                                       | Memory scopes, semantic retrieval and 50-case memory evaluation.                                      |
-| Connectors and actions  | 11–15         | Local Gmail read/search and human-approved send implemented; not live connected.                                  | Owner OAuth consent, live verification, connector contract, second tool and complete audit UI.        |
-| Workflows               | 16–20         | Not built                                                                                                         | Versioned definitions, builder, durable runs, templates and safe conversational drafts.               |
-| Channels and onboarding | 21–25         | Not built                                                                                                         | Customer boundary and widget, verified identities, WhatsApp, guided setup and contextual suggestions. |
-| Delegation and pilots   | 26–30         | Not built                                                                                                         | Bounded handoffs, adversarial checks and three verified pilot companies.                              |
+| Stage                   | Original days | Verified position                                                                                                | Gate to finish                                                                                        |
+| ----------------------- | ------------- | ---------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Foundation              | 1–5           | Local shell, sign-in, roles, company isolation and manager audit history built; scoped security review complete. | Production auth/data/deployment, browser role walkthrough, centralized limits and monitoring.         |
+| Company memory          | 6–10          | Local documents, bounded website imports, review and cited retrieval built.                                      | Memory scopes, semantic retrieval and 50-case memory evaluation.                                      |
+| Connectors and actions  | 11–15         | Local Gmail read/search, approved send and private audit traces built; not live connected.                       | Owner OAuth consent, live verification, connector contract, second tool and durable recovery.         |
+| Workflows               | 16–20         | Not built                                                                                                        | Versioned definitions, builder, durable runs, templates and safe conversational drafts.               |
+| Channels and onboarding | 21–25         | Not built                                                                                                        | Customer boundary and widget, verified identities, WhatsApp, guided setup and contextual suggestions. |
+| Delegation and pilots   | 26–30         | Not built                                                                                                        | Bounded handoffs, adversarial checks and three verified pilot companies.                              |
 
 Sequence: **foundation → permissioned memory → approved actions → durable workflows → channels/onboarding → pilots**.
 Work has happened out of order: later local features do not mean the earlier
@@ -38,7 +38,33 @@ they are not a claim that a particular calendar day is finished. No fabricated c
 - **Planned:** not yet implemented.
 - **Deferred:** explicitly postponed or outside this release.
 
-## Today: website input and Markdown upload fixes (Days 6–7)
+## Today: audit history and security review (Days 5 and 15)
+
+- [x] Add an owner/admin audit screen with Company, Team, Memory and My Gmail filters.
+- [x] Enforce current manager permissions, company isolation and private mailbox activity at the server.
+- [x] Add stable 25-record pagination, safe metadata projection and fail-closed visibility for unknown events.
+- [x] Trace shared-memory operations and Gmail reads without business content or credentials.
+- [x] Make Gmail database changes and audit inserts atomic; prevent ghost/duplicate send outcomes.
+- [x] Record interrupted sends and cancelled pending actions, preserving no-automatic-resend behavior.
+- [x] Review existing role/auth/import/action boundaries and document remaining release gates.
+- [x] Run 83 automated tests, lint, TypeScript, formatting and production build.
+- [x] Recheck dependency audits: zero runtime vulnerabilities; known development-only advisory remains.
+- [x] Back up local tenant data before restart; verify unauthenticated audit requests return 401.
+- [ ] Complete the authenticated browser walkthrough after the user refreshes the error-page tab.
+
+Fifteen new tests cover audit permissions, privacy, filters/pagination, safe legacy
+records, fault-injected rollback, truthful outcomes, memory intent/outcome gaps,
+Gmail read traces and refreshed-token expiry. All use isolated data and mocked
+providers. The local preview returns HTTP 200, but browser policy blocked reloading
+the retained error page; no visual completion is claimed. No real emails or model
+requests were sent, and no actual workspace data was changed for tests.
+
+Memory and remote-read operations keep a durable start before work, followed by
+an outcome. A missing outcome must be investigated before retrying. The local
+history is not tamper-proof and is not a complete security telemetry system.
+See the [review](./SECURITY-REVIEW.md) for exact coverage and production gates.
+
+### Previous increment: website input and Markdown upload fixes (Days 6–7)
 
 - [x] Accept domains and `www.` addresses without requiring a typed `https://`.
 - [x] Trim surrounding whitespace and preserve explicit HTTP/HTTPS addresses.
@@ -117,38 +143,38 @@ in the current increment above; ownership transfer remains out of scope.
 The [original detailed checklist](./SPRINT-ORIGINAL.md) preserves every outlined
 task and acceptance target. This table records the current evidence and next gap.
 
-| Day | Original deliverable                         | Status and next acceptance requirement                                                                                                                                                                                                                                                                |
-| --- | -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | Repository, deployment and application shell | **Partial.** Personal GitHub, Next.js, editor settings, README and secret exclusions exist. Supabase/Vercel, a deployed sign-in URL, 2FA verification and the original PR exercise are not verified.                                                                                                  |
-| 2   | Multi-company data model                     | **Partial.** People, companies, membership, invitations, conversations, memory, connections, approvals and audit data exist locally. Customer/workflow entities and managed PostgreSQL/RLS remain. Current tenant isolation uses server checks and separate SQLite stores, not RLS.                   |
-| 3   | Authentication and permissions               | **Partial/local.** Registration, company creation/switching, invitations, owner/admin/employee/viewer roles, guarded role changes, revocation, protected routes, session expiry and cross-company tests exist. Production recovery/email verification and a multi-account browser walkthrough remain. |
-| 4   | Internal chat shell                          | **Partial/local.** Conversation history, new/private chats, streaming and responsive layout exist. Rich Markdown, manual rename, message attachment flow and per-message author metadata still need checking/implementation.                                                                          |
-| 5   | Security and foundation review               | **Partial.** Input limits, local/origin guards, expiry and isolation tests exist. Complete action audit coverage/UI, centralized limits, error handling review, Sentry and preview/production configuration remain.                                                                                   |
-| 6   | Website crawling                             | **Local adaptation.** Public static pages, same-origin crawl up to five pages, robots rules, SSRF checks, source details, status and refresh exist. No durable background crawl jobs, cancel control or external crawler webhooks yet.                                                                |
-| 7   | Document ingestion                           | **Partial/local.** PDF/DOCX/TXT/Markdown extraction, chunks, source/page references, deletion and re-upload exist. No embeddings, OCR or stored original documents.                                                                                                                                   |
-| 8   | Retrieval and citations                      | **Partial/local.** Company-filtered keyword retrieval, source links and stored answer citations exist. Add full permission filtering and evidence-based answer-quality evaluation; do not equate unit tests with factual accuracy.                                                                    |
-| 9   | Memory scopes                                | **Planned.** Public, company, team, employee, customer and operational scopes. Currently imported knowledge is company-wide internal memory; private chat is not private-document scoping.                                                                                                            |
-| 10  | Memory evaluation                            | **Planned.** At least 50 dedicated cases covering public/internal, stale/conflicting/deleted sources, injection, absent evidence and similarly named tenants. Existing general tests do not satisfy this target.                                                                                      |
-| 11  | Agent runtime                                | **Partial/local.** Single company assistant, state, bounded tool calls and token logs exist. Structured runtime contract, read/write capability separation, complete traces and latency metrics remain.                                                                                               |
-| 12  | Connector abstraction                        | **Planned.** Capabilities, connection/verification, read, propose-write, approved-write and revoke contract. Gmail currently uses direct Google OAuth. Nango is a candidate, not configured.                                                                                                          |
-| 13  | First connectors                             | **Partial/setup needed.** Gmail is first by user choice; code exists but real Google OAuth setup/consent is outstanding. Calendar, generic webhook and WooCommerce remain optional library integrations, not industry positioning.                                                                    |
-| 14  | Approval system                              | **Partial/local.** Immutable Gmail proposals, owner-bound review digest, expiry, approve/reject and execution states exist. General risk policy, explicit edit-and-repropose UI and live end-to-end verification remain.                                                                              |
-| 15  | Auditing and recovery                        | **Partial/local.** Gmail action records, single send-claim, timeouts, revocation checks and uncertain-outcome handling exist. Full read/write traces, audit viewer and carefully scoped manual recovery remain. Never automatically resend an uncertain email.                                        |
-| 16  | Workflow definition                          | **Planned.** Versioned triggers, inputs, conditions, steps, tools, approvals, waits, notifications, retries and terminal states. No arbitrary generated code.                                                                                                                                         |
-| 17  | Workflow builder                             | **Planned.** Form editor for trigger/steps/conditions/approval/wait/notification, draft save and version publish. Drag-and-drop later.                                                                                                                                                                |
-| 18  | Durable execution                            | **Planned.** Event/scheduled triggers, queue, tenant concurrency, retries, pause/resume, idempotency and history. Trigger.dev was proposed, not installed.                                                                                                                                            |
-| 19  | Workflow library                             | **Planned.** Five templates: inbox triage/draft, meeting scheduling, customer Q&A/escalation, daily briefing and lead intake/notification. Each declares tools and approvals.                                                                                                                         |
-| 20  | Conversational workflow creation             | **Planned.** Generate structured draft, validate connectors/permissions, show plan, simulate and request publication approval. Never auto-activate from a chat suggestion.                                                                                                                            |
-| 21  | External customer agent                      | **Planned.** Embeddable widget, anonymous sessions, separate instructions, permitted memory only, employee handoff, brand/greeting. Do not expose current employee endpoints.                                                                                                                         |
-| 22  | Customer identity                            | **Planned.** Anonymous/authenticated identity, verification, conversation mapping, customer-scoped actions, export/erasure and hidden internal notes.                                                                                                                                                 |
-| 23  | Second channel                               | **Planned/setup needed.** WhatsApp sandbox/business setup, verified webhook, identity mapping, responses and handoff. Instagram/Facebook Messenger belong in the channel library; no universal-channel-access claim.                                                                                  |
-| 24  | Onboarding wizard                            | **Planned.** Company/website, crawl, admin, invite, goals, communication/calendar/doc/business tools, recommended workflows, simulation, employee workspace and widget setup. Existing account/company form is not this full wizard.                                                                  |
-| 25  | Contextual recommendations                   | **Planned.** Suggest from stated goals, company size, approved website knowledge, existing tools, missing capabilities and templates. Show why each is suggested; user chooses and consents.                                                                                                          |
-| 26  | Agent delegation                             | **Planned.** Logical memory, communications, workflow, customer and policy specialists; each task carries company, actor, scope, tools, deadline and approval policy. External A2A interoperability later.                                                                                            |
-| 27  | Adversarial testing                          | **Planned beyond current unit coverage.** Tenant/customer leaks, document/web/email injection, connector output, duplicate events, revoked tokens, unauthorized actions, privilege expansion, cost loops and deceptive approvals.                                                                     |
-| 28  | Pilot organizations one and two              | **Planned.** Onboard admins/employees, memory, tools, workflows and widgets; observe runs and repeatable blockers. No interviews are a prerequisite to this build.                                                                                                                                    |
-| 29  | Third organization and repairs               | **Planned.** Onboard third business, measure setup time, repair failures/audit gaps and retest tenant isolation and writes.                                                                                                                                                                           |
-| 30  | Release v0.1.0                               | **Planned.** Automated suite, backup/restore, production secrets, all three companies signed in, one real workflow each, admin guide, demo and 48-hour feature freeze. Current package version alone is not a release.                                                                                |
+| Day | Original deliverable                         | Status and next acceptance requirement                                                                                                                                                                                                                                                                  |
+| --- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | Repository, deployment and application shell | **Partial.** Personal GitHub, Next.js, editor settings, README and secret exclusions exist. Supabase/Vercel, a deployed sign-in URL, 2FA verification and the original PR exercise are not verified.                                                                                                    |
+| 2   | Multi-company data model                     | **Partial.** People, companies, membership, invitations, conversations, memory, connections, approvals and audit data exist locally. Customer/workflow entities and managed PostgreSQL/RLS remain. Current tenant isolation uses server checks and separate SQLite stores, not RLS.                     |
+| 3   | Authentication and permissions               | **Partial/local.** Registration, company creation/switching, invitations, owner/admin/employee/viewer roles, guarded role changes, revocation, protected routes, session expiry and cross-company tests exist. Production recovery/email verification and a multi-account browser walkthrough remain.   |
+| 4   | Internal chat shell                          | **Partial/local.** Conversation history, new/private chats, streaming and responsive layout exist. Rich Markdown, manual rename, message attachment flow and per-message author metadata still need checking/implementation.                                                                            |
+| 5   | Security and foundation review               | **Partial/local.** Manager audit viewer, metadata/privacy safeguards and scoped security review added; 83 tests pass. Centralized limits, full security telemetry, monitoring and production identity/configuration remain.                                                                             |
+| 6   | Website crawling                             | **Local adaptation.** Public static pages, same-origin crawl up to five pages, robots rules, SSRF checks, source details, status and refresh exist. No durable background crawl jobs, cancel control or external crawler webhooks yet.                                                                  |
+| 7   | Document ingestion                           | **Partial/local.** PDF/DOCX/TXT/Markdown extraction, chunks, source/page references, deletion and re-upload exist. No embeddings, OCR or stored original documents.                                                                                                                                     |
+| 8   | Retrieval and citations                      | **Partial/local.** Company-filtered keyword retrieval, source links and stored answer citations exist. Add full permission filtering and evidence-based answer-quality evaluation; do not equate unit tests with factual accuracy.                                                                      |
+| 9   | Memory scopes                                | **Planned.** Public, company, team, employee, customer and operational scopes. Currently imported knowledge is company-wide internal memory; private chat is not private-document scoping.                                                                                                              |
+| 10  | Memory evaluation                            | **Planned.** At least 50 dedicated cases covering public/internal, stale/conflicting/deleted sources, injection, absent evidence and similarly named tenants. Existing general tests do not satisfy this target.                                                                                        |
+| 11  | Agent runtime                                | **Partial/local.** Single company assistant, state, bounded tool calls and token logs exist. Structured runtime contract, read/write capability separation, complete traces and latency metrics remain.                                                                                                 |
+| 12  | Connector abstraction                        | **Planned.** Capabilities, connection/verification, read, propose-write, approved-write and revoke contract. Gmail currently uses direct Google OAuth. Nango is a candidate, not configured.                                                                                                            |
+| 13  | First connectors                             | **Partial/setup needed.** Gmail is first by user choice; code exists but real Google OAuth setup/consent is outstanding. Calendar, generic webhook and WooCommerce remain optional library integrations, not industry positioning.                                                                      |
+| 14  | Approval system                              | **Partial/local.** Immutable Gmail proposals, owner-bound review digest, expiry, approve/reject and execution states exist. General risk policy, explicit edit-and-repropose UI and live end-to-end verification remain.                                                                                |
+| 15  | Auditing and recovery                        | **Partial/local.** Manager audit viewer, private Gmail read/action events, memory intent/outcomes, atomic Gmail state/audit changes and interrupted-send recovery exist. Tamper-resistant logs, full lifecycle traces and scoped manual recovery remain. Never automatically resend an uncertain email. |
+| 16  | Workflow definition                          | **Planned.** Versioned triggers, inputs, conditions, steps, tools, approvals, waits, notifications, retries and terminal states. No arbitrary generated code.                                                                                                                                           |
+| 17  | Workflow builder                             | **Planned.** Form editor for trigger/steps/conditions/approval/wait/notification, draft save and version publish. Drag-and-drop later.                                                                                                                                                                  |
+| 18  | Durable execution                            | **Planned.** Event/scheduled triggers, queue, tenant concurrency, retries, pause/resume, idempotency and history. Trigger.dev was proposed, not installed.                                                                                                                                              |
+| 19  | Workflow library                             | **Planned.** Five templates: inbox triage/draft, meeting scheduling, customer Q&A/escalation, daily briefing and lead intake/notification. Each declares tools and approvals.                                                                                                                           |
+| 20  | Conversational workflow creation             | **Planned.** Generate structured draft, validate connectors/permissions, show plan, simulate and request publication approval. Never auto-activate from a chat suggestion.                                                                                                                              |
+| 21  | External customer agent                      | **Planned.** Embeddable widget, anonymous sessions, separate instructions, permitted memory only, employee handoff, brand/greeting. Do not expose current employee endpoints.                                                                                                                           |
+| 22  | Customer identity                            | **Planned.** Anonymous/authenticated identity, verification, conversation mapping, customer-scoped actions, export/erasure and hidden internal notes.                                                                                                                                                   |
+| 23  | Second channel                               | **Planned/setup needed.** WhatsApp sandbox/business setup, verified webhook, identity mapping, responses and handoff. Instagram/Facebook Messenger belong in the channel library; no universal-channel-access claim.                                                                                    |
+| 24  | Onboarding wizard                            | **Planned.** Company/website, crawl, admin, invite, goals, communication/calendar/doc/business tools, recommended workflows, simulation, employee workspace and widget setup. Existing account/company form is not this full wizard.                                                                    |
+| 25  | Contextual recommendations                   | **Planned.** Suggest from stated goals, company size, approved website knowledge, existing tools, missing capabilities and templates. Show why each is suggested; user chooses and consents.                                                                                                            |
+| 26  | Agent delegation                             | **Planned.** Logical memory, communications, workflow, customer and policy specialists; each task carries company, actor, scope, tools, deadline and approval policy. External A2A interoperability later.                                                                                              |
+| 27  | Adversarial testing                          | **Planned beyond current unit coverage.** Tenant/customer leaks, document/web/email injection, connector output, duplicate events, revoked tokens, unauthorized actions, privilege expansion, cost loops and deceptive approvals.                                                                       |
+| 28  | Pilot organizations one and two              | **Planned.** Onboard admins/employees, memory, tools, workflows and widgets; observe runs and repeatable blockers. No interviews are a prerequisite to this build.                                                                                                                                      |
+| 29  | Third organization and repairs               | **Planned.** Onboard third business, measure setup time, repair failures/audit gaps and retest tenant isolation and writes.                                                                                                                                                                             |
+| 30  | Release v0.1.0                               | **Planned.** Automated suite, backup/restore, production secrets, all three companies signed in, one real workflow each, admin guide, demo and 48-hour feature freeze. Current package version alone is not a release.                                                                                  |
 
 ## Release scorecard — evidence required
 
@@ -202,6 +228,10 @@ Do not count the founder's local test workspace as three businesses.
 
 ## Evidence log
 
+Latest code/security checkpoint: commit `7808ff4` — permission-scoped audit history,
+83 passing tests, clean lint/types/format and production build; runtime audit clear.
+Authenticated visual check remains pending after the preview error-page block.
+
 | Checkpoint                              | Evidence         | Scope                                                                                                                                                   |
 | --------------------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Secure streaming chat                   | Commit `7cb0646` | Local app foundation                                                                                                                                    |
@@ -215,11 +245,11 @@ Do not count the founder's local test workspace as three businesses.
 
 ## Next queued foundation work
 
-Next: the Day-5 audit/security review, including an owner/admin audit viewer and
-broader action trace coverage. Complete the multi-account browser walkthrough
-before pilot onboarding. Managed identity,
-storage and deployment remain essential gates before inviting outside businesses.
-Gmail live setup requires account-owner consent. Muse stays deferred.
+Next: finish the authenticated audit/role browser checks, then verified email and
+account recovery (Day 3 production gate), followed by managed storage/deployment
+and centralized monitoring/limits. These account/provider setup steps need the
+owner's choices and consent. Complete the multi-account browser walkthrough before
+pilot onboarding. Gmail live setup requires account-owner consent. Muse stays deferred.
 
 ## How this map stays honest
 
