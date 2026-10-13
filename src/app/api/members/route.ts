@@ -30,3 +30,16 @@ export function DELETE(request: Request) {
     return { removed: true };
   });
 }
+
+export function PATCH(request: Request) {
+  return protectedRoute(request, async ({ registry, companyId, viewer }) => {
+    const input = object(await readJson(request));
+    return registry.changeMemberRole(
+      companyId,
+      viewer.id,
+      textField(input.userId, "Member ID", 100),
+      input.role,
+      input.expectedRole,
+    );
+  });
+}

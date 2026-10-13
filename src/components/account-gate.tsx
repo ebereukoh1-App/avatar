@@ -266,8 +266,8 @@ export function AccountGate({
                 autoComplete="off"
               />
               <p className="mt-2 text-xs leading-5 text-black/55">
-                Use the code your company owner shared with you. Your account
-                email must match the invitation.
+                Use the code your company owner or admin shared with you. Your
+                account email must match the invitation.
               </p>
               <button
                 className="secondary-button mt-4"

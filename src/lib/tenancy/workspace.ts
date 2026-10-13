@@ -46,7 +46,6 @@ export class CompanyAccess {
     };
   }
   saveProfile(profile: CompanyProfile) {
-    this.check(true);
     this.registry.saveProfile(this.companyId, this.userId, profile);
   }
   saveNote(note: { title: string; content: string }, id?: string) {

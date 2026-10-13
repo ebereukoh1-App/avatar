@@ -12,6 +12,7 @@ import { MemoryPanel } from "@/components/memory-panel";
 import { AccountGate, SignOut, goToCompanies } from "@/components/account-gate";
 import { GmailPanel } from "@/components/gmail-panel";
 import { TeamPanel } from "@/components/team-panel";
+import { canManageTeam } from "@/lib/tenancy/roles";
 import type { CompanyWorkspace, Membership, Viewer } from "@/lib/tenancy/types";
 import {
   requestJson,
@@ -53,7 +54,15 @@ function AvatarWorkspace({
   company: Membership;
 }) {
   const [workspace, setWorkspace] = useState<CompanyWorkspace | null>(null);
-  const [view, setView] = useState<View>("chat");
+  const [selectedView, setView] = useState<View>("chat");
+  const role = workspace?.role ?? company.role;
+  const managesTeam = canManageTeam(role);
+  const canUseGmail = role !== "viewer";
+  const view =
+    (!managesTeam && (selectedView === "team" || selectedView === "company")) ||
+    (!canUseGmail && (selectedView === "gmail" || selectedView === "approvals"))
+      ? "chat"
+      : selectedView;
   const [useGmail, setUseGmail] = useState(false);
   const [memorySource, setMemorySource] = useState<string | null>(null);
   const [conversationId, setConversationId] = useState<string | null>(null);
@@ -104,6 +113,27 @@ function AvatarWorkspace({
     void load();
     return () => {
       active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const syncPermissions = () => {
+      if (document.visibilityState !== "visible") return;
+      requestJson<CompanyWorkspace>("/api/workspace")
+        .then((data) => {
+          if (active) setWorkspace(data);
+        })
+        .catch((e) => {
+          if (active) setError(e.message);
+        });
+    };
+    window.addEventListener("focus", syncPermissions);
+    document.addEventListener("visibilitychange", syncPermissions);
+    return () => {
+      active = false;
+      window.removeEventListener("focus", syncPermissions);
+      document.removeEventListener("visibilitychange", syncPermissions);
     };
   }, []);
 
@@ -175,7 +205,11 @@ function AvatarWorkspace({
       const response = await fetch("/api/chat", {
         method: "POST",
         headers: workspaceHeaders(),
-        body: JSON.stringify({ conversationId, message: content, useGmail }),
+        body: JSON.stringify({
+          conversationId,
+          message: content,
+          useGmail: useGmail && canUseGmail,
+        }),
         signal: abort.current.signal,
       });
       if (!response.ok) throw new Error(await responseError(response));
@@ -282,13 +316,13 @@ function AvatarWorkspace({
   const navigation: { id: View; label: string; symbol: string }[] = [
     { id: "chat", label: "Chat", symbol: "⌂" },
     { id: "memory", label: "Company memory", symbol: "◇" },
-    ...(company.role !== "viewer"
+    ...(canUseGmail
       ? [
           { id: "gmail" as const, label: "My Gmail", symbol: "✉" },
           { id: "approvals" as const, label: "My approvals", symbol: "✓" },
         ]
       : []),
-    ...(company.role === "owner"
+    ...(managesTeam
       ? [
           { id: "team" as const, label: "Team", symbol: "♧" },
           { id: "company" as const, label: "Company details", symbol: "◎" },
@@ -377,7 +411,7 @@ function AvatarWorkspace({
                 {workspace?.profile?.name ?? "Avatar workspace"}
               </p>
               <p className="text-[11px] text-black/55">
-                {viewer.name} · {company.role} · Local development
+                {viewer.name} · {role} · Local development
               </p>
             </div>
             <div className="flex shrink-0 items-center gap-3">
@@ -465,7 +499,12 @@ function AvatarWorkspace({
             </div>
           ) : view === "team" ? (
             <div className="min-h-0 flex-1 overflow-y-auto px-5 md:px-10">
-              <TeamPanel />
+              <TeamPanel
+                key={role}
+                actorRole={role}
+                actorId={viewer.id}
+                onRefresh={refresh}
+              />
             </div>
           ) : !workspace.profile || view === "company" ? (
             <div className="min-h-0 flex-1 overflow-y-auto px-5 md:px-10">
@@ -649,7 +688,7 @@ function AvatarWorkspace({
                       placeholder="Ask Avatar about your company…"
                     />
                     <div className="flex items-center justify-between border-t border-black/6 pt-3">
-                      {company.role !== "viewer" && (
+                      {canUseGmail && (
                         <label className="flex items-center gap-2 text-xs text-black/60">
                           <input
                             type="checkbox"
@@ -689,7 +728,7 @@ function AvatarWorkspace({
                     </div>
                   </form>
                   <p className="mt-3 text-center text-[11px] leading-4 text-black/50">
-                    {useGmail
+                    {useGmail && canUseGmail
                       ? "Gmail search results and email content may be sent to OpenAI and saved in your private chat. Sending always requires approval in My approvals."
                       : "Private chat · Shared company memory · Gmail access is off for this message. Earlier email content in this conversation may still be in context."}{" "}
                     Verify important answers.

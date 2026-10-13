@@ -56,12 +56,12 @@ const extracted = {
 const denied = (error: unknown) =>
   error instanceof WorkspaceError && error.status === 403;
 
-test("only owner-issued invitations determine a new member's role", () => {
+test("invitation-bound roles determine new access and never promote an existing member", () => {
   const store = new TenantStore(":memory:", randomBytes(32).toString("base64"));
   try {
     const id = store.createCompany(owner, profile);
     assert.equal(parseInviteRole(undefined), "employee");
-    for (const value of ["owner", "admin", "VIEWER", null, {}, true]) {
+    for (const value of ["owner", "VIEWER", null, {}, true]) {
       assert.throws(() => parseInviteRole(value));
       assert.throws(() => store.invite(id, owner.id, viewer.email, value));
     }
@@ -222,8 +222,7 @@ test("role changes are rechecked before an old pending action or OAuth state can
   store.connect(id, viewer.id, viewer.email, tokens);
   const action = store.propose(id, viewer.id, draft);
   const state = store.createOAuthState(id, viewer.id, "session", "verifier");
-  // Role-editing UI is not part of this increment; emulate an administrative
-  // change in an isolated fixture to prove authorization isn't cached.
+  // Even an out-of-band database change must not bypass fresh authorization.
   db.prepare(
     "UPDATE members SET role='viewer' WHERE companyId=? AND userId=?",
   ).run(id, viewer.id);

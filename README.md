@@ -40,9 +40,49 @@ deferred work. This chat is pinned as **Avatar sprint and progress map**.
 - Production and cross-origin safety gates on all workspace APIs
 - Automated persistence, validation, retrieval, and safety tests
 - Better Auth email/password sign-in with hashed passwords and revocable sessions
-- Owner/employee/viewer roles, role-bound invitations, and per-company storage isolation
+- Owner/admin/employee/viewer roles, guarded role changes, role-bound invitations,
+  and per-company storage isolation
 - Private Gmail OAuth connections, encrypted tokens, and bounded read/search tools
 - Immutable email proposals, explicit approvals, and durable execution records
+
+## Team permissions
+
+Open **Team** to invite a colleague or change an existing member's access.
+Choose their new role, select **Save role**, then confirm the change. Only the
+owner can appoint or demote admins. Owners and admins cannot change their own
+membership; the owner account cannot be removed or demoted. Ownership transfer
+is not implemented.
+
+| Capability                                               | Owner | Admin | Employee | Viewer |
+| -------------------------------------------------------- | ----- | ----- | -------- | ------ |
+| Read internal company memory; own private chat           | Yes   | Yes   | Yes      | Yes    |
+| Edit memory; connect own Gmail; approve own actions      | Yes   | Yes   | Yes      | No     |
+| View roster; edit company details                        | Yes   | Yes   | No       | No     |
+| Invite/change/remove Employees and Viewers               | Yes   | Yes   | No       | No     |
+| Invite/change/remove other admins                        | Yes   | No    | No       | No     |
+| Read another member's private chat, mailbox or approvals | No    | No    | No       | No     |
+
+Role changes are checked against the current database role, never a role supplied
+by the browser. Concurrent stale edits return a conflict and refresh the roster.
+On focus/return to the app, workspace permissions refresh; server enforcement
+does not depend on that UI refresh.
+
+Changing a member to Viewer deletes their saved Gmail connection in Avatar,
+invalidates pending OAuth attempts and rejects pending actions in one database
+transaction. It does not revoke the Google-side consent grant. Already-started
+external requests cannot be recalled. Re-promotion requires reconnecting Gmail
+and preparing new actions. Removing a member has the same revocation safeguards.
+
+Role changes invalidate unused invitations addressed to the member. Removing or
+demoting an admin also invalidates unused invitations they issued; redemption
+rechecks issuer authority. Older owner-issued Employee/Viewer codes remain valid
+until consumed, expired or invalidated. Invitations never alter an existing role.
+
+The local audit table records the acting user, target user, previous/new role and
+timestamp. An audit UI and production identity controls remain sprint work. The
+upgrade preserves existing members, encrypted connections, invitations and audit
+records; live local data is backed up privately before migration. Automated tests
+use isolated databases and fake mail tokens, not your business workspace.
 
 ## Start locally
 
@@ -199,12 +239,11 @@ migration; this version does not perform one.
 - No new database account, subscription, or paid hosting is needed for this step.
   This uses Node's built-in SQLite driver, still experimental in Node 22.
 - Company access is checked from the signed-in session on every protected request;
-  a browser-supplied company ID does not grant membership. Owners manage the team
-  and company profile; employees can edit shared memory. Viewers can read internal
+  a browser-supplied company ID does not grant membership. Owners appoint admins;
+  admins manage Employee/Viewer access and company details. Employees can edit shared memory. Viewers can read internal
   company memory and use private chat, but cannot change memory, connect Gmail,
   or propose/approve email actions. Server-side checks enforce these limits on
   every operation. New invitation roles cannot promote existing memberships.
-  Role editing and a separate delegated administrator role are not yet available.
   Chats, Gmail connections,
   and approvals are private per employee/company. Anyone with local filesystem
   access can bypass application controls: this is not a hostile-host boundary.

@@ -1,32 +1,35 @@
 import type { DatabaseSync } from "node:sqlite";
 
-// SQLite cannot alter a CHECK constraint in place. Rebuild only the membership
-// table, preserving its name for connection foreign keys and every existing row.
+// Preserve table names, rows and connection references while upgrading CHECKs.
 export function migrateRoles(db: DatabaseSync) {
-  const readSchema = () =>
+  const schema = (name: string) =>
     String(
-      db.prepare("SELECT sql FROM sqlite_master WHERE name='members'").get()
-        ?.sql,
+      db.prepare("SELECT sql FROM sqlite_master WHERE name=?").get(name)?.sql ??
+        "",
     );
-  const hasInvitationRole = () =>
+  const hasColumn = (table: "invitations" | "audit", column: string) =>
     db
-      .prepare("PRAGMA table_info(invitations)")
+      .prepare(`PRAGMA table_info(${table})`)
       .all()
-      .some((column) => column.name === "role");
-  if (readSchema().includes("'viewer'") && hasInvitationRole()) return;
+      .some((c) => c.name === column);
+  if (
+    schema("members").includes("'admin'") &&
+    schema("invitations").includes("'admin'") &&
+    hasColumn("invitations", "invitedBy") &&
+    (!schema("audit") || hasColumn("audit", "details"))
+  )
+    return;
 
   db.exec("PRAGMA foreign_keys=OFF");
   try {
     db.exec("BEGIN IMMEDIATE");
     // Another process may have finished upgrading while we waited for the lock.
-    const schema = readSchema();
-    const hasRole = hasInvitationRole();
-    if (!schema.includes("'viewer'")) {
+    if (!schema("members").includes("'admin'")) {
       db.exec(`
         CREATE TABLE members_next (
           companyId TEXT REFERENCES companies(id),
           userId TEXT REFERENCES people(id),
-          role TEXT NOT NULL CHECK(role IN ('owner','employee','viewer')),
+          role TEXT NOT NULL CHECK(role IN ('owner','admin','employee','viewer')),
           PRIMARY KEY(companyId,userId)
         );
         INSERT INTO members_next(companyId,userId,role)
@@ -35,11 +38,30 @@ export function migrateRoles(db: DatabaseSync) {
         ALTER TABLE members_next RENAME TO members;
       `);
     }
-    if (!hasRole) {
-      db.exec(
-        "ALTER TABLE invitations ADD COLUMN role TEXT NOT NULL DEFAULT 'employee' CHECK(role IN ('employee','viewer'))",
-      );
+    if (
+      !schema("invitations").includes("'admin'") ||
+      !hasColumn("invitations", "invitedBy")
+    ) {
+      const role = hasColumn("invitations", "role") ? "role" : "'employee'";
+      const inviter = hasColumn("invitations", "invitedBy")
+        ? "invitedBy"
+        : "NULL";
+      db.exec(`
+        CREATE TABLE invitations_next (
+          id TEXT PRIMARY KEY, companyId TEXT REFERENCES companies(id),
+          email TEXT NOT NULL, tokenHash TEXT UNIQUE NOT NULL,
+          expiresAt INTEGER NOT NULL, usedAt INTEGER,
+          role TEXT NOT NULL DEFAULT 'employee' CHECK(role IN ('admin','employee','viewer')),
+          invitedBy TEXT
+        );
+        INSERT INTO invitations_next
+          SELECT id,companyId,email,tokenHash,expiresAt,usedAt,${role},${inviter} FROM invitations;
+        DROP TABLE invitations;
+        ALTER TABLE invitations_next RENAME TO invitations;
+      `);
     }
+    if (schema("audit") && !hasColumn("audit", "details"))
+      db.exec("ALTER TABLE audit ADD COLUMN details TEXT");
     if (db.prepare("PRAGMA foreign_key_check").all().length)
       throw new Error("Role migration failed its foreign-key check.");
     db.exec("COMMIT");

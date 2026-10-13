@@ -3,7 +3,13 @@ import { DatabaseSync } from "node:sqlite";
 import { hash, seal, unseal } from "../connectors/secrets.ts";
 import { WorkspaceError } from "../workspace/validation.ts";
 import { parseEmail } from "../connectors/validation.ts";
-import { parseInviteRole } from "./roles.ts";
+import {
+  canAssignRole,
+  canManageMember,
+  canManageTeam,
+  parseAssignableRole,
+  parseInviteRole,
+} from "./roles.ts";
 import { migrateRoles } from "./migrations.ts";
 import type { CompanyProfile } from "../workspace/types.ts";
 import type {
@@ -92,6 +98,34 @@ export class TenantStore {
         403,
       );
   }
+  requireManager(companyId: string, userId: string) {
+    const role = this.member(companyId, userId);
+    if (!canManageTeam(role))
+      throw new WorkspaceError(
+        "Only the company owner or an admin can do this.",
+        403,
+      );
+    return role;
+  }
+  private manageableMember(
+    companyId: string,
+    actorId: string,
+    targetId: string,
+  ) {
+    const actorRole = this.requireManager(companyId, actorId);
+    if (actorId === targetId)
+      throw new WorkspaceError(
+        "You cannot remove or change your own membership.",
+        409,
+      );
+    const targetRole = this.member(companyId, targetId);
+    if (!canManageMember(actorRole, targetRole))
+      throw new WorkspaceError(
+        "The owner is protected; only the owner can manage admins.",
+        403,
+      );
+    return { actorRole, targetRole };
+  }
   createCompany(viewer: Viewer, profile: CompanyProfile) {
     return this.tx(() => {
       this.registerViewer(viewer);
@@ -114,13 +148,16 @@ export class TenantStore {
     });
   }
   saveProfile(companyId: string, userId: string, profile: CompanyProfile) {
-    this.member(companyId, userId, true);
-    this.db
-      .prepare("UPDATE companies SET profile=? WHERE id=?")
-      .run(JSON.stringify(profile), companyId);
+    this.tx(() => {
+      this.requireManager(companyId, userId);
+      this.db
+        .prepare("UPDATE companies SET profile=? WHERE id=?")
+        .run(JSON.stringify(profile), companyId);
+      this.record(companyId, userId, "company.updated");
+    });
   }
   members(companyId: string, userId: string): MemberInfo[] {
-    this.member(companyId, userId, true);
+    this.requireManager(companyId, userId);
     return this.db
       .prepare(
         "SELECT m.userId,p.email,p.name,m.role FROM members m JOIN people p ON p.id=m.userId WHERE m.companyId=? ORDER BY m.role DESC,p.name",
@@ -133,33 +170,41 @@ export class TenantStore {
     email: string,
     roleInput?: unknown,
   ) {
-    this.member(companyId, userId, true);
-    const role = parseInviteRole(roleInput);
-    if (
-      Number(
-        this.db
-          .prepare(
-            "SELECT COUNT(*) AS n FROM invitations WHERE companyId=? AND usedAt IS NULL AND expiresAt>?",
-          )
-          .get(companyId, Date.now())?.n,
-      ) >= 50
-    )
-      throw new WorkspaceError("Too many pending invitations.", 429);
-    const token = randomBytes(32).toString("base64url");
-    this.db
-      .prepare(
-        "INSERT INTO invitations(id,companyId,email,tokenHash,expiresAt,role) VALUES(?,?,?,?,?,?)",
+    return this.tx(() => {
+      const actorRole = this.requireManager(companyId, userId);
+      const role = parseInviteRole(roleInput);
+      if (!canAssignRole(actorRole, role))
+        throw new WorkspaceError(
+          "Only the company owner can appoint admins.",
+          403,
+        );
+      if (
+        Number(
+          this.db
+            .prepare(
+              "SELECT COUNT(*) AS n FROM invitations WHERE companyId=? AND usedAt IS NULL AND expiresAt>?",
+            )
+            .get(companyId, Date.now())?.n,
+        ) >= 50
       )
-      .run(
-        randomUUID(),
-        companyId,
-        email.toLowerCase(),
-        hash(token),
-        Date.now() + 24 * 60 * 60 * 1000,
-        role,
-      );
-    this.record(companyId, userId, "member.invited");
-    return token;
+        throw new WorkspaceError("Too many pending invitations.", 429);
+      const token = randomBytes(32).toString("base64url");
+      this.db
+        .prepare(
+          "INSERT INTO invitations(id,companyId,email,tokenHash,expiresAt,role,invitedBy) VALUES(?,?,?,?,?,?,?)",
+        )
+        .run(
+          randomUUID(),
+          companyId,
+          email.toLowerCase(),
+          hash(token),
+          Date.now() + 24 * 60 * 60 * 1000,
+          role,
+          userId,
+        );
+      this.record(companyId, userId, "member.invited");
+      return token;
+    });
   }
   acceptInvite(viewer: Viewer, token: string) {
     return this.tx(() => {
@@ -173,16 +218,30 @@ export class TenantStore {
           "Invitation is invalid, expired, or intended for another email.",
           403,
         );
+      const companyId = String(invitation.companyId);
+      const role = parseAssignableRole(invitation.role);
+      if (invitation.invitedBy) {
+        const issuer = this.db
+          .prepare("SELECT role FROM members WHERE companyId=? AND userId=?")
+          .get(companyId, String(invitation.invitedBy));
+        if (!issuer || !canAssignRole(issuer.role as Membership["role"], role))
+          throw new WorkspaceError(
+            "Invitation authority was revoked. Ask for a new invitation.",
+            403,
+          );
+      } else if (role === "admin") {
+        // Only legacy Employee/Viewer invitations may lack an issuer.
+        throw new WorkspaceError(
+          "An admin invitation must have an authorized issuer.",
+          403,
+        );
+      }
       this.registerViewer(viewer);
       this.db
         .prepare(
           "INSERT INTO members(companyId,userId,role) VALUES(?,?,?) ON CONFLICT(companyId,userId) DO NOTHING",
         )
-        .run(
-          String(invitation.companyId),
-          viewer.id,
-          parseInviteRole(invitation.role),
-        );
+        .run(String(invitation.companyId), viewer.id, role);
       this.db
         .prepare("UPDATE invitations SET usedAt=? WHERE id=?")
         .run(Date.now(), String(invitation.id));
@@ -192,36 +251,84 @@ export class TenantStore {
   }
   removeMember(companyId: string, userId: string, removedUserId: string) {
     this.tx(() => {
-      this.member(companyId, userId, true);
-      if (userId === removedUserId)
+      const { targetRole } = this.manageableMember(
+        companyId,
+        userId,
+        removedUserId,
+      );
+      this.db
+        .prepare("DELETE FROM members WHERE companyId=? AND userId=?")
+        .run(companyId, removedUserId);
+      this.revokeCapabilities(companyId, removedUserId);
+      this.invalidateInvitations(companyId, removedUserId, true);
+      this.record(companyId, userId, "member.removed", null, {
+        targetId: removedUserId,
+        previousRole: targetRole,
+      });
+    });
+  }
+  changeMemberRole(
+    companyId: string,
+    actorId: string,
+    targetId: string,
+    input: unknown,
+    expected: unknown,
+  ) {
+    return this.tx(() => {
+      const { actorRole, targetRole } = this.manageableMember(
+        companyId,
+        actorId,
+        targetId,
+      );
+      const role = parseAssignableRole(input);
+      const expectedRole = parseAssignableRole(expected);
+      if (!canAssignRole(actorRole, role))
         throw new WorkspaceError(
-          "The owner cannot remove their own membership.",
+          "Only the company owner can appoint admins.",
+          403,
+        );
+      if (targetRole !== expectedRole)
+        throw new WorkspaceError(
+          "This member's role changed. Refresh the team and try again.",
           409,
         );
-      const person = this.db
-        .prepare("SELECT email FROM people WHERE id=?")
-        .get(removedUserId);
+      if (targetRole === role) return { changed: false, role };
       this.db
-        .prepare(
-          "DELETE FROM members WHERE companyId=? AND userId=? AND role IN ('employee','viewer')",
-        )
-        .run(companyId, removedUserId);
-      this.db
-        .prepare("DELETE FROM oauth WHERE companyId=? AND userId=?")
-        .run(companyId, removedUserId);
-      if (person)
-        this.db
-          .prepare(
-            "UPDATE invitations SET usedAt=? WHERE companyId=? AND email=? AND usedAt IS NULL",
-          )
-          .run(Date.now(), companyId, String(person.email));
-      this.db
-        .prepare(
-          "UPDATE actions SET status='rejected',detail='Company access revoked.' WHERE companyId=? AND userId=? AND status='pending'",
-        )
-        .run(companyId, removedUserId);
-      this.record(companyId, userId, "member.removed");
+        .prepare("UPDATE members SET role=? WHERE companyId=? AND userId=?")
+        .run(role, companyId, targetId);
+      if (role === "viewer") this.revokeCapabilities(companyId, targetId);
+      this.invalidateInvitations(companyId, targetId, !canManageTeam(role));
+      this.record(companyId, actorId, "member.role_changed", null, {
+        targetId,
+        previousRole: targetRole,
+        role,
+      });
+      return { changed: true, role };
     });
+  }
+  private revokeCapabilities(companyId: string, userId: string) {
+    this.db
+      .prepare("DELETE FROM connections WHERE companyId=? AND userId=?")
+      .run(companyId, userId);
+    this.db
+      .prepare("DELETE FROM oauth WHERE companyId=? AND userId=?")
+      .run(companyId, userId);
+    this.db
+      .prepare(
+        "UPDATE actions SET status='rejected',detail='Company action access revoked.' WHERE companyId=? AND userId=? AND status='pending'",
+      )
+      .run(companyId, userId);
+  }
+  private invalidateInvitations(
+    companyId: string,
+    userId: string,
+    revokeIssued: boolean,
+  ) {
+    this.db
+      .prepare(
+        "UPDATE invitations SET usedAt=? WHERE companyId=? AND usedAt IS NULL AND (email=(SELECT email FROM people WHERE id=?) OR (?=1 AND invitedBy=?))",
+      )
+      .run(Date.now(), companyId, userId, Number(revokeIssued), userId);
   }
   connection(companyId: string, userId: string): GmailConnection | null {
     this.requireContributor(companyId, userId);
@@ -489,11 +596,19 @@ export class TenantStore {
     userId: string,
     event: string,
     actionId: string | null = null,
+    details: Record<string, string> | null = null,
   ) {
     this.db
       .prepare(
-        "INSERT INTO audit(companyId,userId,actionId,event,at) VALUES(?,?,?,?,?)",
+        "INSERT INTO audit(companyId,userId,actionId,event,at,details) VALUES(?,?,?,?,?,?)",
       )
-      .run(companyId, userId, actionId, event, new Date().toISOString());
+      .run(
+        companyId,
+        userId,
+        actionId,
+        event,
+        new Date().toISOString(),
+        details ? JSON.stringify(details) : null,
+      );
   }
 }

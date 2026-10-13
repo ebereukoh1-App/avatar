@@ -2,7 +2,7 @@ import type { CompanyProfile, WorkspaceSnapshot } from "../workspace/types.ts";
 import type { KnowledgeSource } from "../knowledge/types.ts";
 
 export type Viewer = { id: string; email: string; name: string };
-export type CompanyRole = "owner" | "employee" | "viewer";
+export type CompanyRole = "owner" | "admin" | "employee" | "viewer";
 export type InviteRole = Exclude<CompanyRole, "owner">;
 export type Membership = {
   companyId: string;
