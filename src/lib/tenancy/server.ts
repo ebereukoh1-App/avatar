@@ -1,7 +1,8 @@
 import "server-only";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { getAuth, dataDirectory, localSecrets } from "../auth/server";
+import { getAuthService, dataDirectory, localSecrets } from "../auth/server";
+import { requireVerifiedAccount } from "../auth/http";
 import { hash } from "../connectors/secrets";
 import { json, requireLocalWorkspace } from "../workspace/http";
 import { WorkspaceStore } from "../workspace/store";
@@ -22,19 +23,34 @@ export function tenantStore() {
   );
   return runtime.avatarTenants;
 }
-export async function requireViewer(request: Request, oauthReturn = false) {
+export async function requireViewer(
+  request: Request,
+  oauthReturn = false,
+  allowUnverified = false,
+) {
   requireLocalWorkspace(request, process.env.NODE_ENV, oauthReturn);
-  const session = await (
-    await getAuth()
-  ).api.getSession({ headers: request.headers });
+  const service = await getAuthService();
+  const session = await service.auth.api.getSession({
+    headers: request.headers,
+  });
   if (!session) throw new WorkspaceError("Sign in to Avatar to continue.", 401);
+  if (!allowUnverified)
+    requireVerifiedAccount(
+      service.emailVerificationRequired,
+      session.user.emailVerified,
+    );
   const viewer = {
     id: session.user.id,
     email: session.user.email,
     name: session.user.name,
+    emailVerified: session.user.emailVerified,
   };
   tenantStore().registerViewer(viewer);
-  return { viewer, sessionId: session.session.id };
+  return {
+    viewer,
+    sessionId: session.session.id,
+    emailVerificationRequired: service.emailVerificationRequired,
+  };
 }
 export function accessCompany(companyId: string, userId: string) {
   tenantStore().member(companyId, userId);

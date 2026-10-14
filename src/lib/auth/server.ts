@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createAvatarAuth } from "./config";
+import { configuredAccountMailSender } from "./mail";
 
 export function dataDirectory() {
   const directory = join(process.cwd(), ".avatar-data");
@@ -49,11 +50,19 @@ export function appOrigin() {
 const runtime = globalThis as typeof globalThis & {
   avatarAuth?: ReturnType<typeof createAvatarAuth>;
 };
-export function getAuth() {
+export function getAuthService() {
   runtime.avatarAuth ??= createAvatarAuth(
     join(dataDirectory(), "auth.sqlite"),
     localSecrets().auth,
     appOrigin(),
-  );
-  return runtime.avatarAuth.then(({ auth }) => auth);
+    true,
+    configuredAccountMailSender(process.env),
+  ).then((service) => {
+    service.mail?.start();
+    return service;
+  });
+  return runtime.avatarAuth;
+}
+export function getAuth() {
+  return getAuthService().then(({ auth }) => auth);
 }

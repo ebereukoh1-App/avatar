@@ -1,6 +1,7 @@
 # Avatar local security review
 
 Reviewed: 13 October 2026 (Africa/Nairobi).
+Account recovery and authenticated-browser follow-up: 14 October 2026.
 
 Avatar now has an owner/admin audit viewer and broader local audit coverage for
 company changes, team access, company memory and private Gmail activity. The
@@ -88,15 +89,20 @@ Local/origin guards, bounded JSON requests and sanitized API errors are also
 covered. The unauthenticated audit endpoint returned HTTP 401 with a generic
 sign-in message and no-cache headers in the running preview.
 
-Verification: **83 tests passed**, including 15 new audit/security tests; lint,
-TypeScript and formatting passed. The production build passed. The authenticated
-browser walkthrough remains unverified in this increment because the retained
-preview tab was on an error page and browser policy blocked its automated reload.
-The local server responded HTTP 200. Refreshing the preview manually is needed
-before the visual check can continue.
+Audit increment verification: **83 tests passed**, including 15 new audit/security
+tests; lint, TypeScript, formatting and production build passed. On 14 October,
+after the user's refresh, the signed-in owner's audit screen displayed the
+existing Company created event with its actor and company timezone. Company and
+My Gmail filters and refresh behaved correctly; My Gmail had no events. This
+owner walkthrough does not replace the remaining multi-account role checks or
+prove populated multi-page navigation in the browser.
+
+The subsequent account-recovery increment passes **92 tests**, lint, TypeScript,
+formatting and production build. Its disabled Account help screen was verified in
+the browser without changing the owner's password or verification status.
 
 No dependency versions changed. `npm audit --omit=dev` returned zero reported
-runtime vulnerabilities. The full audit still reports five high-severity package
+runtime vulnerabilities again on 14 October. The full audit on 13 October reported five high-severity package
 entries in one development-only chain ending in `braces`, for
 [GHSA-vfj7-8cjw-p6xm](https://github.com/advisories/GHSA-vfj7-8cjw-p6xm).
 The registry proposes a major lint-config downgrade, not a safe in-place fix;
@@ -106,10 +112,14 @@ the application has no vulnerabilities.
 
 ## Gates before external pilots
 
-1. **Verified identity and recovery.** Local sign-up does not verify ownership of
-   email addresses. Invitation matching alone is not adequate identity proof.
-   Add verified email, recovery, appropriate MFA/SSO and a complete multi-account
-   browser walkthrough before external users join.
+1. **Live identity and recovery setup.** Verification and reset code is now
+   implemented behind an opt-in sender configuration; live delivery remains off.
+   Invitation matching alone is not adequate identity proof. Complete dedicated
+   domain/provider setup, user-operated live verification/recovery, appropriate
+   MFA/SSO and the multi-account browser walkthrough before external users join.
+   Successful-reset session revocation is tested, but crash/fault atomicity across
+   the auth library's password update and session deletion is not established.
+   See [Account email](./ACCOUNT-EMAIL.md) for setup and remaining recovery gates.
 2. **Hosted data and secrets.** Keep production workspace requests disabled until
    hosted authentication, tenant-aware storage, managed secrets, transport
    security, backup/restore and deployment settings are verified. Filesystem
@@ -141,3 +151,11 @@ permissions set to owner-only. Company/member counts were one/one and the tenant
 foreign-key check was clear. Tests use temporary or in-memory databases. Actual
 company memberships, documents, website sources, mailbox settings and secrets
 were not edited for these tests. Local data and backups are not committed.
+
+Before the account-recovery restart on 14 October, consistent auth and tenant
+backups were also created with owner-only permissions; both passed SQLite
+`quick_check`. Existing credentials, workspace sources, password and verification
+status were left unchanged. Live email remains disabled. Account mail, when
+enabled, uses an encrypted local outbox with bounded same-key retries; this does
+not change the no-resend rule for uncertain Gmail business actions. Authentication
+events are not yet comprehensively represented in company audit history.

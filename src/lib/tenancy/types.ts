@@ -1,7 +1,12 @@
 import type { CompanyProfile, WorkspaceSnapshot } from "../workspace/types.ts";
 import type { KnowledgeSource } from "../knowledge/types.ts";
 
-export type Viewer = { id: string; email: string; name: string };
+export type Viewer = {
+  id: string;
+  email: string;
+  name: string;
+  emailVerified?: boolean;
+};
 export type CompanyRole = "owner" | "admin" | "employee" | "viewer";
 export type InviteRole = Exclude<CompanyRole, "owner">;
 export type Membership = {
@@ -9,7 +14,11 @@ export type Membership = {
   name: string;
   role: CompanyRole;
 };
-export type SessionInfo = { viewer: Viewer | null; companies: Membership[] };
+export type SessionInfo = {
+  viewer: Viewer | null;
+  companies: Membership[];
+  emailVerificationRequired?: boolean;
+};
 export type CompanyWorkspace = WorkspaceSnapshot & {
   sources: KnowledgeSource[];
   companyId: string;

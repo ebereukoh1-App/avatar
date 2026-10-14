@@ -5,6 +5,7 @@ import { authClient } from "@/lib/auth/client";
 import { requestJson } from "@/lib/workspace/client";
 import { CompanyForm } from "./company-form";
 import type { Membership, SessionInfo, Viewer } from "@/lib/tenancy/types";
+import Link from "next/link";
 
 function openCompany(companyId: string) {
   // Full navigation discards private chats and mailbox state from the previous company.
@@ -29,6 +30,7 @@ export function AccountGate({
   const [busy, setBusy] = useState(false);
   const [creating, setCreating] = useState(false);
   const [invitation, setInvitation] = useState("");
+  const [notice, setNotice] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -50,6 +52,7 @@ export function AccountGate({
     event.preventDefault();
     setBusy(true);
     setError("");
+    setNotice("");
     const form = new FormData(event.currentTarget);
     const email = String(form.get("email"));
     const password = String(form.get("password"));
@@ -63,10 +66,19 @@ export function AccountGate({
         : await authClient.signIn.email({ email, password });
       if (result.error)
         throw new Error(
-          signup
-            ? "Could not create this account. Use a new email and a password of 12–128 characters, or sign in to your existing account."
-            : "Could not sign in. Check your email and password, or wait a minute if you have tried several times.",
+          result.error.code === "EMAIL_NOT_VERIFIED"
+            ? "Verify your email first. Open Account help below to request a verification link."
+            : signup
+              ? "Could not create this account. Use a new email and a password of 12–128 characters, or sign in to your existing account."
+              : "Could not sign in. Check your email and password, or wait a minute if you have tried several times.",
         );
+      if (signup && session?.emailVerificationRequired) {
+        setNotice(
+          "If this is a new eligible account, a verification email will arrive shortly. Verify your email, then sign in. Existing users can use Account help.",
+        );
+        setSignup(false);
+        return;
+      }
       goToCompanies();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Sign-in failed.");
@@ -96,6 +108,10 @@ export function AccountGate({
     (item) => item.companyId === selected,
   );
   if (session?.viewer && company) return children(session.viewer, company);
+  const needsVerification =
+    session?.viewer &&
+    session.emailVerificationRequired &&
+    !session.viewer.emailVerified;
 
   return (
     <main className="min-h-dvh bg-[#f4f4f0] px-5 py-10 text-[#171714] sm:py-16">
@@ -115,12 +131,38 @@ export function AccountGate({
             {error}
           </p>
         )}
+        {notice && (
+          <p
+            role="status"
+            className="mb-5 rounded-xl bg-white p-4 text-sm leading-6"
+          >
+            {notice}
+          </p>
+        )}
         {!session ? (
           <p role="status">
             {error
               ? "Check that Avatar is running on localhost:3000, then reload."
               : "Opening Avatar…"}
           </p>
+        ) : needsVerification ? (
+          <div className="space-y-5 rounded-2xl bg-white p-6">
+            <h1 className="text-2xl font-semibold">
+              Verify your email to continue.
+            </h1>
+            <p className="text-sm leading-6">
+              Account verification is now required. Your existing companies and
+              data are preserved, but access stays locked until you verify your
+              email.
+            </p>
+            <Link
+              className="secondary-button inline-block"
+              href="/account/help"
+            >
+              Open Account help
+            </Link>
+            <SignOut />
+          </div>
         ) : !session.viewer ? (
           <>
             <p className="eyebrow">Employee workspace</p>
@@ -176,8 +218,10 @@ export function AccountGate({
               {signup && (
                 <p className="text-xs leading-5 text-black/55">
                   Use a unique password with at least 12 characters. Save it in
-                  your password manager; password recovery is not available in
-                  this local prototype.
+                  your password manager.{" "}
+                  {session.emailVerificationRequired
+                    ? "Verify your email before signing in. Recovery links are available through Account help."
+                    : "Recovery is unavailable until Avatar's email service is connected."}
                 </p>
               )}
               <button className="primary-button w-full" disabled={busy}>
@@ -278,10 +322,19 @@ export function AccountGate({
             </form>
           </>
         )}
+        <Link
+          href="/account/help"
+          className="mt-6 inline-block text-sm underline"
+        >
+          Account help · verification and password recovery
+        </Link>
         <p className="mt-8 text-xs leading-5 text-black/50">
           Local development only · Data stays on this Mac except content you
-          explicitly send to connected services. Email addresses are not yet
-          verified. Do not use this prototype for sensitive business data.
+          explicitly send to connected services.{" "}
+          {session?.emailVerificationRequired
+            ? "Email verification is required; other production security gates remain."
+            : "Email verification and recovery are not enabled yet."}{" "}
+          Do not use this prototype for sensitive business data.
         </p>
       </div>
     </main>

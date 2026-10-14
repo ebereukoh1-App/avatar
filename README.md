@@ -40,6 +40,7 @@ deferred work. This chat is pinned as **Avatar sprint and progress map**.
 - Production and cross-origin safety gates on all workspace APIs
 - Automated persistence, validation, retrieval, and safety tests
 - Better Auth email/password sign-in with hashed passwords and revocable sessions
+- Opt-in email verification and password recovery with an encrypted local outbox
 - Owner/admin/employee/viewer roles, guarded role changes, role-bound invitations,
   and per-company storage isolation
 - Private Gmail OAuth connections, encrypted tokens, and bounded read/search tools
@@ -103,6 +104,12 @@ npm run dev
 ```
 
 Then open [http://localhost:3000](http://localhost:3000).
+
+**Account help** is available from the sign-in/company-selection screen. Email
+verification and password recovery are implemented but live delivery is disabled
+until a dedicated Avatar sender is configured. Existing local sign-in is
+unchanged. Follow [Account email setup](docs/ACCOUNT-EMAIL.md); this does not use
+the Gmail connector or enable public deployment.
 
 ## Quality commands
 
@@ -181,6 +188,8 @@ src/app/
   api/knowledge/    Document upload, website ingestion, source review and controls
   api/conversations/  Read saved conversation messages
   api/auth/         Better Auth handlers
+  api/account/      Email setup status and POST-only verification
+  account/          Account help, verification and password-reset pages
   api/session/      Current employee and company memberships
   api/companies/    Create company
   api/members/      Owner invitations and member removal
@@ -253,8 +262,12 @@ migration; this version does not perform one.
   access can bypass application controls: this is not a hostile-host boundary.
 - Sign-in sessions expire after 12 hours and are revocable on logout. Passwords
   use Better Auth's password hashing; local cookies are HttpOnly and SameSite=Lax.
-  Auth attempts have a persistent local rate limit. Emails are not verified and
-  account recovery, MFA, SSO, and customer identities are not implemented.
+  Auth attempts have a persistent local rate limit. Verification/recovery flows
+  are opt-in and tested locally, but delivery is currently disabled: existing
+  addresses are not yet verified. Enabling the dedicated sender requires all
+  unverified users to prove mailbox ownership before company access. See
+  [Account email setup](docs/ACCOUNT-EMAIL.md). MFA, SSO and customer identities
+  are not implemented.
 - Company details, up to four keyword-matched notes/source excerpts (12,000 content characters),
   and the latest conversation context (24 messages / 32,000 characters) go to
   OpenAI when chatting. `store: false` is not a claim of zero provider retention.
@@ -286,7 +299,7 @@ migration; this version does not perform one.
 ## Next build milestones
 
 1. Finish Google's OAuth configuration and a user-approved live Gmail test.
-2. Verified email, account recovery, managed database/secrets, deployment security
+2. Live verification/recovery setup and user-operated browser checks, managed database/secrets, deployment security
    and Google verification before allowing real businesses remote access.
 3. Reusable workflows and more connectors, with permission-aware retrieval,
    provider-specific recovery, and stronger evaluations for untrusted data.
