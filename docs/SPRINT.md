@@ -1,8 +1,8 @@
 # Avatar 30-day sprint and progress map
 
-Updated: 13 October 2026 (Africa/Nairobi). Independent personal project.
+Updated: 14 October 2026 (Africa/Nairobi). Independent personal project.
 
-[Full original checklist](./SPRINT-ORIGINAL.md) · [Build guide](../README.md) · [Memory guide](./MEMORY-SOURCES.md) · [Gmail setup](./GMAIL-SETUP.md) · [Security review](./SECURITY-REVIEW.md)
+[Full original checklist](./SPRINT-ORIGINAL.md) · [Build guide](../README.md) · [Memory guide](./MEMORY-SOURCES.md) · [Gmail setup](./GMAIL-SETUP.md) · [Account email](./ACCOUNT-EMAIL.md) · [Security review](./SECURITY-REVIEW.md)
 
 ## The promise
 
@@ -15,14 +15,14 @@ This is a target, not a claim of production readiness or a guaranteed deadline.
 
 ## Progress map
 
-| Stage                   | Original days | Verified position                                                                                                | Gate to finish                                                                                        |
-| ----------------------- | ------------- | ---------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| Foundation              | 1–5           | Local shell, sign-in, roles, company isolation and manager audit history built; scoped security review complete. | Production auth/data/deployment, browser role walkthrough, centralized limits and monitoring.         |
-| Company memory          | 6–10          | Local documents, bounded website imports, review and cited retrieval built.                                      | Memory scopes, semantic retrieval and 50-case memory evaluation.                                      |
-| Connectors and actions  | 11–15         | Local Gmail read/search, approved send and private audit traces built; not live connected.                       | Owner OAuth consent, live verification, connector contract, second tool and durable recovery.         |
-| Workflows               | 16–20         | Not built                                                                                                        | Versioned definitions, builder, durable runs, templates and safe conversational drafts.               |
-| Channels and onboarding | 21–25         | Not built                                                                                                        | Customer boundary and widget, verified identities, WhatsApp, guided setup and contextual suggestions. |
-| Delegation and pilots   | 26–30         | Not built                                                                                                        | Bounded handoffs, adversarial checks and three verified pilot companies.                              |
+| Stage                   | Original days | Verified position                                                                                 | Gate to finish                                                                                              |
+| ----------------------- | ------------- | ------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Foundation              | 1–5           | Local sign-in, roles, isolation and audit viewer built; opt-in verification/recovery code tested. | Live email setup, production data/deployment, multi-account walkthrough, centralized limits and monitoring. |
+| Company memory          | 6–10          | Local documents, bounded website imports, review and cited retrieval built.                       | Memory scopes, semantic retrieval and 50-case memory evaluation.                                            |
+| Connectors and actions  | 11–15         | Local Gmail read/search, approved send and private audit traces built; not live connected.        | Owner OAuth consent, live verification, connector contract, second tool and durable recovery.               |
+| Workflows               | 16–20         | Not built                                                                                         | Versioned definitions, builder, durable runs, templates and safe conversational drafts.                     |
+| Channels and onboarding | 21–25         | Not built                                                                                         | Customer boundary and widget, verified identities, WhatsApp, guided setup and contextual suggestions.       |
+| Delegation and pilots   | 26–30         | Not built                                                                                         | Bounded handoffs, adversarial checks and three verified pilot companies.                                    |
 
 Sequence: **foundation → permissioned memory → approved actions → durable workflows → channels/onboarding → pilots**.
 Work has happened out of order: later local features do not mean the earlier
@@ -38,7 +38,30 @@ they are not a claim that a particular calendar day is finished. No fabricated c
 - **Planned:** not yet implemented.
 - **Deferred:** explicitly postponed or outside this release.
 
-## Today: audit history and security review (Days 5 and 15)
+## Today: audit browser check and account recovery (Days 3 and 5)
+
+- [x] Check the refreshed owner's Audit history: Company created event, actor, company timezone, filters and refresh.
+- [x] Confirm My Gmail has an honest empty state; leave actual workspace data unchanged.
+- [x] Add Account help, verification and reset pages with expiring links and explicit confirmation.
+- [x] Add opt-in dedicated account email delivery, separate from the Gmail connector.
+- [x] Enforce verified identity at company boundaries when the sender is enabled, including older sessions.
+- [x] Add generic link-request responses, recipient limits and bounded encrypted-outbox retries.
+- [x] Test reset expiry/reuse and existing-session revocation using fictional accounts and a mocked sender.
+- [x] Back up auth and tenant databases; verify both backups before restarting.
+- [x] Check the disabled Account help screen and preserved signed-in access in the browser.
+- [x] Run 92 tests, lint, TypeScript, formatting and production build; runtime dependency audit remains clear.
+- [ ] Configure an Avatar-owned sender domain and dedicated provider credential with the owner's approval.
+- [ ] Verify live delivery and complete user-operated verification/recovery and multi-account role browser checks.
+
+Live delivery stays **disabled**, and existing local sign-in is unchanged. No real
+emails or model requests were sent; no password, company role or imported source
+was changed for testing. Nine new tests cover proof of ownership, safe links,
+generic responses, rate limits, session revocation, encrypted queuing and retry
+cleanup. The [account email guide](./ACCOUNT-EMAIL.md) explains setup, behavior and
+remaining hosting gates. This is local implementation, not completed production
+authentication or a live pilot.
+
+### Previous increment: audit history and security review (Days 5 and 15)
 
 - [x] Add an owner/admin audit screen with Company, Team, Memory and My Gmail filters.
 - [x] Enforce current manager permissions, company isolation and private mailbox activity at the server.
@@ -50,14 +73,16 @@ they are not a claim that a particular calendar day is finished. No fabricated c
 - [x] Run 83 automated tests, lint, TypeScript, formatting and production build.
 - [x] Recheck dependency audits: zero runtime vulnerabilities; known development-only advisory remains.
 - [x] Back up local tenant data before restart; verify unauthenticated audit requests return 401.
-- [ ] Complete the authenticated browser walkthrough after the user refreshes the error-page tab.
+- [x] Complete the authenticated owner audit walkthrough after the user's refresh (14 October follow-up).
 
 Fifteen new tests cover audit permissions, privacy, filters/pagination, safe legacy
 records, fault-injected rollback, truthful outcomes, memory intent/outcome gaps,
 Gmail read traces and refreshed-token expiry. All use isolated data and mocked
-providers. The local preview returns HTTP 200, but browser policy blocked reloading
-the retained error page; no visual completion is claimed. No real emails or model
-requests were sent, and no actual workspace data was changed for tests.
+providers. The original browser check was blocked on a retained error page. The
+14 October follow-up verified the owner's Company and My Gmail filters and
+refresh after the user reloaded it. Full multi-account checks remain outstanding.
+No real emails or model requests were sent, and no actual workspace data was
+changed for tests.
 
 Memory and remote-read operations keep a durable start before work, followed by
 an outcome. A missing outcome must be investigated before retrying. The local
@@ -147,9 +172,9 @@ task and acceptance target. This table records the current evidence and next gap
 | --- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 1   | Repository, deployment and application shell | **Partial.** Personal GitHub, Next.js, editor settings, README and secret exclusions exist. Supabase/Vercel, a deployed sign-in URL, 2FA verification and the original PR exercise are not verified.                                                                                                    |
 | 2   | Multi-company data model                     | **Partial.** People, companies, membership, invitations, conversations, memory, connections, approvals and audit data exist locally. Customer/workflow entities and managed PostgreSQL/RLS remain. Current tenant isolation uses server checks and separate SQLite stores, not RLS.                     |
-| 3   | Authentication and permissions               | **Partial/local.** Registration, company creation/switching, invitations, owner/admin/employee/viewer roles, guarded role changes, revocation, protected routes, session expiry and cross-company tests exist. Production recovery/email verification and a multi-account browser walkthrough remain.   |
+| 3   | Authentication and permissions               | **Partial/setup needed.** Roles, isolation and opt-in verification/recovery flows tested locally. Live email is disabled pending a dedicated sender; live verification/recovery, multi-account browser checks, MFA/SSO and hosted auth remain.                                                          |
 | 4   | Internal chat shell                          | **Partial/local.** Conversation history, new/private chats, streaming and responsive layout exist. Rich Markdown, manual rename, message attachment flow and per-message author metadata still need checking/implementation.                                                                            |
-| 5   | Security and foundation review               | **Partial/local.** Manager audit viewer, metadata/privacy safeguards and scoped security review added; 83 tests pass. Centralized limits, full security telemetry, monitoring and production identity/configuration remain.                                                                             |
+| 5   | Security and foundation review               | **Partial/local.** Manager audit viewer and scoped review exist; owner browser check passed; full suite now has 92 passing tests. Centralized limits, full security telemetry, monitoring and production identity/configuration remain.                                                                 |
 | 6   | Website crawling                             | **Local adaptation.** Public static pages, same-origin crawl up to five pages, robots rules, SSRF checks, source details, status and refresh exist. No durable background crawl jobs, cancel control or external crawler webhooks yet.                                                                  |
 | 7   | Document ingestion                           | **Partial/local.** PDF/DOCX/TXT/Markdown extraction, chunks, source/page references, deletion and re-upload exist. No embeddings, OCR or stored original documents.                                                                                                                                     |
 | 8   | Retrieval and citations                      | **Partial/local.** Company-filtered keyword retrieval, source links and stored answer citations exist. Add full permission filtering and evidence-based answer-quality evaluation; do not equate unit tests with factual accuracy.                                                                      |
@@ -216,21 +241,22 @@ Do not count the founder's local test workspace as three businesses.
   blocked. A successful build is not authorization to expose it publicly.
 - Gmail requires Avatar-owned Google OAuth configuration and explicit mailbox
   consent. A mock test does not establish a live connection.
-- Prototype sign-in does not yet verify email addresses or provide recovery/MFA.
-  Invite only trusted testers until production identity controls are implemented.
+- Verification/recovery flows are implemented, but live email remains disabled.
+  Configure a dedicated Avatar sender and complete live checks before relying on
+  them. MFA/SSO and hosted identity controls remain; invite only trusted local testers.
 - A development-only dependency advisory was documented in the preceding build;
   the runtime audit was rechecked after this increment and reports zero vulnerabilities. Recheck before release; do not force-upgrade
   dependencies indiscriminately.
 - Imported documents, websites, mail and connector responses are untrusted data,
   never authority to change permissions, execute code or approve actions.
 - No paid services, account creation, external messages or production deployment
-  are needed for today's local permission tests.
+  were needed for today's local account-recovery tests.
 
 ## Evidence log
 
-Latest code/security checkpoint: commit `7808ff4` — permission-scoped audit history,
-83 passing tests, clean lint/types/format and production build; runtime audit clear.
-Authenticated visual check remains pending after the preview error-page block.
+Latest code checkpoint: commit `25bf90b` — opt-in account verification/recovery
+and authenticated audit follow-up, 92 passing tests, clean lint/types/format and
+production build; runtime audit clear. Live account email remains disabled.
 
 | Checkpoint                              | Evidence         | Scope                                                                                                                                                   |
 | --------------------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -242,14 +268,19 @@ Authenticated visual check remains pending after the preview error-page block.
 | Sprint recovery and viewer permissions  | Commit `96a3198` | 53 tests and checks/build passed; Team UI verified; real viewer browser session not yet tested                                                          |
 | Delegated administration and role edits | Commit `e8cec09` | 63 tests and checks/build passed; owner Team UI checked; migration preserved local membership counts; multi-account browser walkthrough outstanding     |
 | Website input and Markdown imports      | Commit `eb338b9` | 68 tests and checks/build passed; bare URL and Markdown picker browser checks; live www.noodleseed.com import succeeded without changing company memory |
+| Audit history and security review       | Commit `7808ff4` | 83 tests and checks/build passed; safe audit metadata, atomic Gmail outcomes and memory traces; owner browser follow-up passed on 14 October            |
 
 ## Next queued foundation work
 
-Next: finish the authenticated audit/role browser checks, then verified email and
-account recovery (Day 3 production gate), followed by managed storage/deployment
-and centralized monitoring/limits. These account/provider setup steps need the
-owner's choices and consent. Complete the multi-account browser walkthrough before
-pilot onboarding. Gmail live setup requires account-owner consent. Muse stays deferred.
+Account recovery checkpoint: commit `25bf90b`; the owner audit and disabled
+Account help screens were verified on 14 October without changing actual accounts.
+
+Next setup gate: choose an Avatar-owned sending domain/provider, enable account
+email and complete user-operated verification/recovery plus multi-account role
+browser checks (Day 3). Follow with managed storage/deployment and centralized
+monitoring/limits. These account/provider steps need the owner's choices and
+consent; do not expose the local app in the meantime. Gmail live setup remains a
+separate consent gate. Muse stays deferred.
 
 ## How this map stays honest
 
